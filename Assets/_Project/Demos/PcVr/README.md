@@ -1,6 +1,6 @@
 # 6DoF VR Headset (PCVR Mode)
 
-Streams CardboardXR's fused 6DoF head tracking (`HeadPoseFusion`: 400 Hz IMU + 30 Hz ARKit/ARCore) over UDP to a Windows OpenVR driver.
+Streams CardboardXR's fused 6DoF head tracking (`HeadPoseFusion`: 400 Hz IMU + 30 Hz ARKit/ARCore) and optional 21-joint hand tracking (`HandTracker`) over UDP to a Windows OpenVR driver or the included Python monitor.
 
 ## Features
 
@@ -12,9 +12,9 @@ Streams CardboardXR's fused 6DoF head tracking (`HeadPoseFusion`: 400 Hz IMU + 3
 
 ## UDP Packet Formats (Default Port 9946)
 
-`PcVrDemo` sends poses on `Application.onBeforeRender` in OpenVR right-handed coordinates (`-Z` forward), toggled between **28B Raw** (default) and **40B Framed** on the panel:
+`PcVrDemo` sends poses on `Application.onBeforeRender` in OpenVR right-handed coordinates (`-Z` forward):
 
-### 28B Raw (`PcVrProtocol.TrySerializePose`)
+### 28B Raw Head Pose (`PcVrProtocol.TrySerializePose`)
 
 | Offset | Type | Field | Conversion from Unity |
 | --- | --- | --- | --- |
@@ -26,9 +26,26 @@ Streams CardboardXR's fused 6DoF head tracking (`HeadPoseFusion`: 400 Hz IMU + 3
 | `20` | `float32` | `rot.z` | `head.rotation.z` |
 | `24` | `float32` | `rot.w` | `head.rotation.w` |
 
-### 40B Framed (`PcVrProtocol.TrySerializeFramedPose`)
+### 40B Framed Head Pose (`PcVrProtocol.TrySerializeFramedPose`)
 
 Prepends a 12-byte header before the 28-byte pose: `uint32` magic (`0x50435652` `"PCVR"`), `uint16` version (`1`), `uint16` packet type (`1` = head pose), and `uint32` monotonic sequence number.
+
+### 276B Framed Hand Pose (`PcVrProtocol.TrySerializeHandPose`)
+
+Sent whenever `HandsEnabled && HandTracker.IsTracking`:
+- `12B` header: `magic` (`0x50435652`), `version` (`1`), `type` (`2`), `sequence` (`uint32`)
+- `12B` metadata: `isTracked` (`uint8`), `isRightHand` (`uint8`), `jointCount` (`uint16 = 21`), `pinchDistance` (`float32`), `pinchRatio` (`float32`)
+- `252B` joints: `21 × (x, y, -z)` `float32` world-space coordinates in OpenVR right-handed space
+
+## PC Diagnostic Monitor (`Tools/pcvr_monitor.py`)
+
+Run on your Windows PC before connecting SteamVR to inspect live 6DoF head tracking and 21-joint hand skeletons:
+
+```sh
+python3 Tools/pcvr_monitor.py             # Live Tkinter GUI
+python3 Tools/pcvr_monitor.py --cli       # Terminal readout
+python3 Tools/pcvr_monitor.py --self-test # Built-in protocol & loopback test
+```
 
 ## Launch Options
 

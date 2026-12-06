@@ -21,7 +21,7 @@ namespace CardboardXR.Demos.PcVr.Tests
         [Test]
         public void ToOpenVrRotation_FlipsHandednessAndNormalizes()
         {
-            var unity = new Quaternion(0.2f, 0.4f, 0.6f, 0.8f); // intentionally unnormalized
+            var unity = new Quaternion(0.2f, 0.4f, 0.6f, 0.8f);
             var openVr = PcVrProtocol.ToOpenVrRotation(unity);
             var mag = Mathf.Sqrt(openVr.x * openVr.x + openVr.y * openVr.y + openVr.z * openVr.z + openVr.w * openVr.w);
             Assert.AreEqual(1f, mag, 1e-5f);
@@ -80,9 +80,45 @@ namespace CardboardXR.Demos.PcVr.Tests
             Assert.AreEqual(expectedRot.z, outRot.z, 1e-5f);
             Assert.AreEqual(expectedRot.w, outRot.w, 1e-5f);
 
-            // Corrupt magic should fail deserialization
             buffer[0] = 0x00;
             Assert.IsFalse(PcVrProtocol.TryDeserializeFramedPose(buffer, out _, out _, out _));
+        }
+
+        [Test]
+        public void TrySerializeHandPose_RoundTripsAll21JointsAndUntrackedSignal()
+        {
+            var joints = new Vector3[PcVrProtocol.HandJointCount];
+            for (var i = 0; i < joints.Length; i++)
+                joints[i] = new Vector3(0.01f * i, 1.2f + 0.005f * i, 0.35f);
+
+            var buffer = new byte[PcVrProtocol.HandPacketBytes];
+            Assert.IsTrue(PcVrProtocol.TrySerializeHandPose(true, true, 0.018f, 0.28f, joints, 99u, buffer));
+
+            var outJoints = new Vector3[PcVrProtocol.HandJointCount];
+            Assert.IsTrue(PcVrProtocol.TryDeserializeHandPose(buffer, out var seq, out var tracked, out var isRight,
+                out var pinchDist, out var pinchRatio, outJoints));
+
+            Assert.AreEqual(99u, seq);
+            Assert.IsTrue(tracked);
+            Assert.IsTrue(isRight);
+            Assert.AreEqual(0.018f, pinchDist, 1e-5f);
+            Assert.AreEqual(0.28f, pinchRatio, 1e-5f);
+
+            for (var i = 0; i < PcVrProtocol.HandJointCount; i++)
+            {
+                Assert.AreEqual(joints[i].x, outJoints[i].x, 1e-5f);
+                Assert.AreEqual(joints[i].y, outJoints[i].y, 1e-5f);
+                Assert.AreEqual(-joints[i].z, outJoints[i].z, 1e-5f);
+            }
+
+            // Explicit untracked signal (isTracked = false, joints = null)
+            Assert.IsTrue(PcVrProtocol.TrySerializeHandPose(false, true, 0f, 1f, null, 100u, buffer));
+            Assert.IsTrue(PcVrProtocol.TryDeserializeHandPose(buffer, out seq, out tracked, out _, out _, out _, outJoints));
+            Assert.AreEqual(100u, seq);
+            Assert.IsFalse(tracked);
+
+            joints[4] = new Vector3(float.NaN, 0f, 0f);
+            Assert.IsFalse(PcVrProtocol.TrySerializeHandPose(true, true, 0.02f, 0.3f, joints, 101u, buffer));
         }
 
         [Test]
@@ -95,12 +131,18 @@ namespace CardboardXR.Demos.PcVr.Tests
         }
 
         [Test]
-        public void TryValidateEndpoint_AcceptsUnicastAndRejectsBroadcastMulticastAndInvalid()
+        public void TryValidateEndpoint_AcceptsLanAndRejectsPublicBroadcastMulticastAndInvalid()
         {
             Assert.IsTrue(PcVrProtocol.TryValidateEndpoint("192.168.1.42", 9946, out var ip, out var err));
             Assert.IsNull(err);
             Assert.AreEqual("192.168.1.42", ip.ToString());
             Assert.IsTrue(PcVrProtocol.TryValidateEndpoint("127.0.0.1", 9946, out _, out _));
+            Assert.IsTrue(PcVrProtocol.TryValidateEndpoint("10.0.0.5", 9946, out _, out _));
+            Assert.IsTrue(PcVrProtocol.TryValidateEndpoint("::1", 9946, out _, out _));
+
+            // Reject public WAN IPs by default for privacy
+            Assert.IsFalse(PcVrProtocol.TryValidateEndpoint("8.8.8.8", 9946, out _, out _));
+            Assert.IsTrue(PcVrProtocol.TryValidateEndpoint("8.8.8.8", 9946, out _, out _, allowPublicIp: true));
 
             Assert.IsFalse(PcVrProtocol.TryValidateEndpoint("", 9946, out _, out _));
             Assert.IsFalse(PcVrProtocol.TryValidateEndpoint("example.com", 9946, out _, out _));
@@ -112,7 +154,7 @@ namespace CardboardXR.Demos.PcVr.Tests
         }
 
         [Test]
-        public void TryParseHostPort_ParsesIpAndOptionalPort()
+        public void TryParseHostPort_ParsesIpv4AndBracketedIpv6()
         {
             Assert.IsTrue(PcVrProtocol.TryParseHostPort("192.168.0.15:9950", 9946, out var ip, out var port, out _));
             Assert.AreEqual("192.168.0.15", ip);
@@ -120,6 +162,14 @@ namespace CardboardXR.Demos.PcVr.Tests
 
             Assert.IsTrue(PcVrProtocol.TryParseHostPort("192.168.0.15", 9946, out ip, out port, out _));
             Assert.AreEqual("192.168.0.15", ip);
+            Assert.AreEqual(9946, port);
+
+            Assert.IsTrue(PcVrProtocol.TryParseHostPort("[::1]:9952", 9946, out ip, out port, out _));
+            Assert.AreEqual("::1", ip);
+            Assert.AreEqual(9952, port);
+
+            Assert.IsTrue(PcVrProtocol.TryParseHostPort("::1", 9946, out ip, out port, out _));
+            Assert.AreEqual("::1", ip);
             Assert.AreEqual(9946, port);
 
             Assert.IsFalse(PcVrProtocol.TryParseHostPort("192.168.0.15:abc", 9946, out _, out _, out _));
@@ -153,6 +203,21 @@ namespace CardboardXR.Demos.PcVr.Tests
             Assert.IsTrue(resolved.SixDof);
             Assert.IsFalse(resolved.Passthrough);
             Assert.IsFalse(resolved.Hands);
+        }
+
+        [Test]
+        public void FormatStatusHelpers_RenderExpectedStrings()
+        {
+            Assert.AreEqual("Off", PcVrDemo.FormatHandStatus(false, false, false));
+            Assert.AreEqual("Paused (Scan)", PcVrDemo.FormatHandStatus(true, true, false));
+            Assert.AreEqual("Searching", PcVrDemo.FormatHandStatus(true, false, false));
+            Assert.AreEqual("Live (21j)", PcVrDemo.FormatHandStatus(true, false, true));
+
+            Assert.AreEqual("Disconnected: Bad IP",
+                PcVrDemo.FormatStreamStatus(false, false, 0, 0, "Off", "Bad IP"));
+            Assert.IsTrue(PcVrDemo.FormatStreamStatus(true, true, 0, 0, "Off", "").Contains("Stream paused"));
+            Assert.IsTrue(PcVrDemo.FormatStreamStatus(true, false, 120, 0, "Live (21j)", "").Contains("120 Hz"));
+            Assert.IsTrue(PcVrDemo.FormatStreamStatus(true, false, 120, 3, "Off", "").Contains("3 drops"));
         }
     }
 }

@@ -8,10 +8,9 @@ using UnityEngine;
 
 namespace CardboardXR.Demos.PcVr
 {
-    // Streams fused 6DoF head tracking (400 Hz IMU + 30 Hz ARKit/ARCore) over UDP to a PC OpenVR
-    // driver on port 9946. Starts with AI hand tracking off (DemoRequirements.Hands = Need.Off)
-    // for minimal heat and maximum frame rate, while allowing on-demand hand toggling and
-    // runtime IP:Port editing via TouchScreenKeyboard.
+    // Streams fused 6DoF head tracking (400 Hz IMU + 30 Hz ARKit/ARCore) and optional 21-joint
+    // hand tracking over UDP to a PC OpenVR driver or diagnostic monitor on port 9946.
+    // Starts with AI hand tracking off (DemoRequirements.Hands = Need.Off) for minimal heat.
     public class PcVrDemo : Demo
     {
         const string k_PrefIp = "PcVr_Ip";
@@ -19,6 +18,7 @@ namespace CardboardXR.Demos.PcVr
         const string k_PrefFramed = "PcVr_Framed";
         const float k_UiUpdateInterval = 0.5f;
         const float k_ErrorLogCooldown = 5f;
+        const float k_GlassOpacity = 0.72f;
 
         [SerializeField] string m_PcIp = PcVrProtocol.DefaultIp;
         [SerializeField] int m_UdpPort = PcVrProtocol.DefaultPort;
@@ -28,8 +28,11 @@ namespace CardboardXR.Demos.PcVr
         IPEndPoint m_RemoteEndPoint;
         readonly byte[] m_RawPacket = new byte[PcVrProtocol.PosePacketBytes];
         readonly byte[] m_FramedPacket = new byte[PcVrProtocol.FramedPacketBytes];
+        readonly byte[] m_HandPacket = new byte[PcVrProtocol.HandPacketBytes];
         uint m_Sequence;
+        uint m_HandSequence;
         bool m_UseFramedPacket;
+        bool m_WasHandTracked;
 
         RectTransform m_Panel;
         TMP_Text m_EndpointText;
@@ -55,6 +58,7 @@ namespace CardboardXR.Demos.PcVr
             m_PcIp = LaunchOptions.GetString("pcIp", savedIp);
             m_UdpPort = LaunchOptions.GetInt("pcPort", savedPort);
             m_UseFramedPacket = PlayerPrefs.GetInt(k_PrefFramed, 0) != 0;
+            m_WasHandTracked = false;
 
             ConnectUdp();
             BuildPanel();
@@ -73,6 +77,13 @@ namespace CardboardXR.Demos.PcVr
             Application.onBeforeRender -= OnBeforeRender;
             if (m_Core != null && m_Core.Settings != null)
                 m_Core.Settings.OpenChanged -= OnSettingsOpenChanged;
+
+            if (m_WasHandTracked && m_Connected && m_Udp != null)
+            {
+                if (PcVrProtocol.TrySerializeHandPose(false, true, 0f, 1f, null, ++m_HandSequence, m_HandPacket))
+                    SendPacket(m_HandPacket);
+                m_WasHandTracked = false;
+            }
 
             m_Keyboard = null;
             CloseUdp();
@@ -115,23 +126,9 @@ namespace CardboardXR.Demos.PcVr
             m_SentThisWindow = 0;
             m_WindowStart = now;
 
-            if (!m_Connected)
-            {
-                m_StatusText.color = M3Theme.Error;
-                m_StatusText.text = $"Disconnected: {m_LastError}";
-            }
-            else if (m_Paused)
-            {
-                m_StatusText.color = M3Theme.OnSurfaceVariant;
-                m_StatusText.text = "Stream paused";
-            }
-            else
-            {
-                m_StatusText.color = M3Theme.OnSurfaceVariant;
-                m_StatusText.text = m_DroppedThisWindow > 0
-                    ? $"Streaming {hz} Hz ({m_DroppedThisWindow} drops)"
-                    : $"Streaming {hz} Hz";
-            }
+            var handStatus = GetHandStatusLabel();
+            m_StatusText.color = !m_Connected ? M3Theme.Error : (m_Paused ? M3Theme.OnSurfaceVariant : M3Theme.OnSurface);
+            m_StatusText.text = FormatStreamStatus(m_Connected, m_Paused, hz, m_DroppedThisWindow, handStatus, m_LastError);
 
             m_DroppedThisWindow = 0;
             if (m_HandsButton != null && m_Core != null)
@@ -139,6 +136,32 @@ namespace CardboardXR.Demos.PcVr
                 m_HandsButton.Text = m_Core.HandsEnabled ? "Hands: On" : "Hands: Off";
                 m_HandsButton.Selected = m_Core.HandsEnabled;
             }
+        }
+
+        string GetHandStatusLabel() =>
+            m_Core == null || m_Core.HandTracker == null
+                ? "Off"
+                : FormatHandStatus(m_Core.HandsEnabled, m_Core.HandTracker.IsPaused, m_Core.HandTracker.IsTracking);
+
+        public static string FormatHandStatus(bool handsEnabled, bool isPaused, bool isTracking)
+        {
+            if (!handsEnabled)
+                return "Off";
+            if (isPaused)
+                return "Paused (Scan)";
+            return isTracking ? "Live (21j)" : "Searching";
+        }
+
+        public static string FormatStreamStatus(bool connected, bool paused, int hz, int drops, string handStatus,
+            string lastError)
+        {
+            if (!connected)
+                return $"Disconnected: {lastError}";
+            if (paused)
+                return $"Stream paused  •  Hands: {handStatus}";
+            return drops > 0
+                ? $"Streaming {hz} Hz ({drops} drops)  •  Hands: {handStatus}"
+                : $"Streaming {hz} Hz  •  Hands: {handStatus}";
         }
 
         void PollKeyboard()
@@ -155,7 +178,7 @@ namespace CardboardXR.Demos.PcVr
                     m_UdpPort = port;
                     ConnectUdp();
                     if (m_EndpointText != null)
-                        m_EndpointText.text = $"PCVR Target: {m_PcIp}:{m_UdpPort}";
+                        m_EndpointText.text = $"6DoF VR Headset  •  {m_PcIp}:{m_UdpPort}";
                 }
                 else
                 {
@@ -222,7 +245,7 @@ namespace CardboardXR.Demos.PcVr
             if (!m_Connected || m_Paused || m_Core == null || m_Udp == null)
                 return;
 
-            byte[] payload;
+            byte[] headPayload;
             if (m_UseFramedPacket)
             {
                 if (!PcVrProtocol.TrySerializeFramedPose(m_Core.Head.position, m_Core.Head.rotation, ++m_Sequence,
@@ -231,7 +254,7 @@ namespace CardboardXR.Demos.PcVr
                     m_DroppedThisWindow++;
                     return;
                 }
-                payload = m_FramedPacket;
+                headPayload = m_FramedPacket;
             }
             else
             {
@@ -240,9 +263,38 @@ namespace CardboardXR.Demos.PcVr
                     m_DroppedThisWindow++;
                     return;
                 }
-                payload = m_RawPacket;
+                headPayload = m_RawPacket;
             }
 
+            SendPacket(headPayload);
+
+            var tracker = m_Core.HandTracker;
+            var handActive = m_Core.HandsEnabled && tracker != null && tracker.IsTracking;
+            if (handActive)
+            {
+                if (PcVrProtocol.TrySerializeHandPose(
+                        true,
+                        tracker.HandednessScore >= 0.5f,
+                        tracker.PinchDistance,
+                        tracker.PinchRatio,
+                        tracker.Joints,
+                        ++m_HandSequence,
+                        m_HandPacket))
+                {
+                    SendPacket(m_HandPacket);
+                }
+                m_WasHandTracked = true;
+            }
+            else if (m_WasHandTracked)
+            {
+                if (PcVrProtocol.TrySerializeHandPose(false, true, 0f, 1f, null, ++m_HandSequence, m_HandPacket))
+                    SendPacket(m_HandPacket);
+                m_WasHandTracked = false;
+            }
+        }
+
+        void SendPacket(byte[] payload)
+        {
             try
             {
                 m_Udp.Send(payload, payload.Length);
@@ -266,43 +318,52 @@ namespace CardboardXR.Demos.PcVr
 
         void BuildPanel()
         {
-            m_Panel = WorldUi.Panel("PcVr Panel", transform, new Vector2(460f, 256f), M3Theme.k_PanelDistance);
+            var glass = M3Theme.WithAlpha(M3Theme.SurfaceContainer, k_GlassOpacity);
+            m_Panel = WorldUi.Panel("PcVr Panel", transform, new Vector2(468f, 260f), M3Theme.k_PanelDistance, glass);
             WorldUi.PlaceInFront(m_Panel, m_Core.Head, M3Theme.k_PanelDistance, -10f);
 
-            m_EndpointText = M3.Text("Endpoint", m_Panel, $"PCVR Target: {m_PcIp}:{m_UdpPort}",
-                M3Theme.Type.TitleMedium, new Vector2(0f, 84f), new Vector2(420f, 32f), M3Theme.OnSurface);
+            m_EndpointText = M3.Text("Endpoint", m_Panel, $"6DoF VR Headset  •  {m_PcIp}:{m_UdpPort}",
+                M3Theme.Type.TitleMedium, new Vector2(0f, 86f), new Vector2(428f, 32f), M3Theme.OnSurface);
 
-            m_StatusText = M3.Text("Status", m_Panel, m_Connected ? "Streaming..." : $"Disconnected: {m_LastError}",
-                M3Theme.Type.BodyMedium, new Vector2(0f, 50f), new Vector2(420f, 28f),
-                m_Connected ? M3Theme.OnSurfaceVariant : M3Theme.Error);
+            m_StatusText = M3.Text("Status", m_Panel,
+                m_Connected ? $"Streaming...  •  Hands: {GetHandStatusLabel()}" : $"Disconnected: {m_LastError}",
+                M3Theme.Type.BodyMedium, new Vector2(0f, 52f), new Vector2(428f, 28f),
+                m_Connected ? M3Theme.OnSurface : M3Theme.Error);
 
-            // Row 1: Recenter | Pause/Resume | Hands: Off/On
             M3.Button("Recenter", m_Panel, "Recenter", M3Button.Variant.Tonal,
-                new Vector2(-138f, -10f), () => m_Core.Fusion.Recenter(), width: 128f);
+                new Vector2(-138f, -8f), () => m_Core.Fusion.Recenter(), width: 128f);
 
             m_StreamButton = M3.Button("StreamToggle", m_Panel, "Pause", M3Button.Variant.Tonal,
-                new Vector2(0f, -10f), TogglePause, width: 128f);
+                new Vector2(0f, -8f), TogglePause, width: 128f);
 
             m_HandsButton = M3.Button("HandsToggle", m_Panel,
                 m_Core.HandsEnabled ? "Hands: On" : "Hands: Off", M3Button.Variant.Tonal,
-                new Vector2(138f, -10f), ToggleHands, width: 128f);
+                new Vector2(138f, -8f), ToggleHands, width: 128f);
             m_HandsButton.Selected = m_Core.HandsEnabled;
 
-            // Row 2: Edit IP | Reconnect | Packet Format
             M3.Button("EditIp", m_Panel, "Edit IP", M3Button.Variant.Outlined,
-                new Vector2(-138f, -78f), OpenIpKeyboard, width: 128f);
+                new Vector2(-138f, -76f), OpenIpKeyboard, width: 128f);
 
             M3.Button("Reconnect", m_Panel, "Reconnect", M3Button.Variant.Outlined,
-                new Vector2(0f, -78f), ConnectUdp, width: 128f);
+                new Vector2(0f, -76f), ConnectUdp, width: 128f);
 
             m_FormatButton = M3.Button("PacketFormat", m_Panel,
                 m_UseFramedPacket ? "40B Framed" : "28B Raw", M3Button.Variant.Outlined,
-                new Vector2(138f, -78f), TogglePacketFormat, width: 128f);
+                new Vector2(138f, -76f), TogglePacketFormat, width: 128f);
             m_FormatButton.Selected = m_UseFramedPacket;
         }
 
         void OpenIpKeyboard()
         {
+            if (!TouchScreenKeyboard.isSupported)
+            {
+                if (m_StatusText != null)
+                {
+                    m_StatusText.color = M3Theme.OnSurfaceVariant;
+                    m_StatusText.text = "Use Inspector or CARDBOARDXR_pcIp on desktop";
+                }
+                return;
+            }
             m_Keyboard = TouchScreenKeyboard.Open($"{m_PcIp}:{m_UdpPort}", TouchScreenKeyboardType.NumbersAndPunctuation,
                 autocorrection: false, multiline: false, secure: false, alert: false,
                 textPlaceholder: "192.168.1.100:9946");
