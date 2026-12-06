@@ -1,0 +1,79 @@
+name: Build Full CardboardXR iOS IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  unity-export-ios:
+    name: Export Xcode Project (Unity 6000.6.8f1)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache Unity Library
+        uses: actions/cache@v4
+        with:
+          path: Library
+          key: Library-iOS-${{ hashFiles('Packages/manifest.json', 'Packages/packages-lock.json') }}
+          restore-keys: |
+            Library-iOS-
+
+      - name: Export iOS Xcode project with Unity
+        uses: game-ci/unity-builder@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          targetPlatform: iOS
+          unityVersion: 6000.6.8f1
+          buildsPath: Builds
+          buildName: iOS
+          buildMethod: ProjectBootstrap.StereoBuilder.BuildIos
+
+      - name: Archive exported Xcode project (preserving symlinks)
+        run: |
+          if [ ! -d "Builds/iOS/Unity-iPhone.xcodeproj" ]; then
+            echo "::error::Unity export did not produce Builds/iOS/Unity-iPhone.xcodeproj"
+            exit 1
+          fi
+          tar -cf xcode-ios-export.tar Builds/iOS
+
+      - name: Upload Xcode project artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcode-ios-export
+          path: xcode-ios-export.tar
+          retention-days: 1
+
+  xcode-build-ipa:
+    name: Build Unsigned iOS .ipa
+    needs: unity-export-ios
+    runs-on: macos-latest
+    steps:
+      - name: Download exported Xcode project
+        uses: actions/download-artifact@v4
+        with:
+          name: xcode-ios-export
+
+      - name: Extract Xcode project
+        run: tar -xf xcode-ios-export.tar
+
+      - name: Build unsigned Release .app
+        run: |
+          xcodebuild             -project Builds/iOS/Unity-iPhone.xcodeproj             -scheme Unity-iPhone             -configuration Release             -sdk iphoneos             -destination 'generic/platform=iOS'             -derivedDataPath build             CODE_SIGNING_ALLOWED=NO             CODE_SIGNING_REQUIRED=NO             CODE_SIGN_IDENTITY=""             build
+
+      - name: Package unsigned .ipa
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/*.app Payload/
+          zip -qry CardboardXR-iOS-unsigned.ipa Payload
+
+      - name: Upload CardboardXR iOS IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: CardboardXR-iOS-ipa
+          path: CardboardXR-iOS-unsigned.ipa
