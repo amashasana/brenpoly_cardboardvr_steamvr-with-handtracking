@@ -15,10 +15,11 @@ jobs:
 
       - name: Add 8 GB swap to prevent OOM (exit 137)
         run: |
-          sudo fallocate -l 8G /swapfile
-          sudo chmod 600 /swapfile
-          sudo mkswap /swapfile
-          sudo swapon /swapfile
+          sudo fallocate -l 8G /mnt/swapfile8g
+          sudo chmod 600 /mnt/swapfile8g
+          sudo mkswap /mnt/swapfile8g
+          sudo swapon /mnt/swapfile8g
+          free -h
 
       - name: Cache Unity Library
         uses: actions/cache@v4
