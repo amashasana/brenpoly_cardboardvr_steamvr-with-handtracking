@@ -7,12 +7,11 @@ on:
 
 jobs:
   unity-export-ios:
-   - name: Add 8 GB swap to prevent OOM (exit 137)
-        run: |
-          sudo fallocate -l 8G /swapfile
-          sudo chmod 600 /swapfile
-          sudo mkswap /swapfile
-          sudo swapon /swapfile
+    name: Export Xcode Project (Unity 6000.6.8f1)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
       - name: Add 8 GB swap to prevent OOM (exit 137)
         run: |
