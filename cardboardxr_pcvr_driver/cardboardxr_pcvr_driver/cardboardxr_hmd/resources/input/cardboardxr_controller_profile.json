@@ -1,0 +1,26 @@
+﻿{
+  "jsonid": "input_profile",
+  "controller_type": "cardboardxr_hmd_controller",
+  "input_bindingui_mode": "controller_handed",
+  "input_source": {
+    "/input/trigger": {
+      "type": "trigger",
+      "binding_image_point": [ 0, 0 ],
+      "click": true,
+      "value": true,
+      "order": 1
+    },
+    "/input/skeleton/left": {
+      "type": "skeleton",
+      "skeleton": "/skeleton/hand/left",
+      "side": "left",
+      "order": 2
+    },
+    "/input/skeleton/right": {
+      "type": "skeleton",
+      "skeleton": "/skeleton/hand/right",
+      "side": "right",
+      "order": 3
+    }
+  }
+}

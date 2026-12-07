@@ -1,0 +1,16 @@
+{
+    "driver_cardboardxr_hmd": {
+        "enable": true,
+        "flipHandedness": false,
+        "handPitchDeg": 10.0,
+        "handYawDeg": 0.0,
+        "handRollDeg": 0.0,
+        "allowedSenderIp": "",
+        "enableVideoStream": true,
+        "videoPort": 9945,
+        "videoBitrateMbps": 6,
+        "displayWidth": 1280,
+        "displayHeight": 720,
+        "displayHz": 60.0
+    }
+}
