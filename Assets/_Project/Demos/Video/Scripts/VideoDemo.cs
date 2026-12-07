@@ -42,6 +42,7 @@ namespace CardboardXR.Demos.Video
         int m_Current = -1;
         int m_Wanted = -1;
         Coroutine m_Download;
+        LocalVideoPicker m_Picker;
         int m_Dropped;
         float m_NextStatus;
 
@@ -77,6 +78,7 @@ namespace CardboardXR.Demos.Video
             m_Player.frameDropped += OnFrameDropped;
             m_Sphere.Clicked += OnVideoClicked;
 
+            m_Picker = GetComponent<LocalVideoPicker>() ?? gameObject.AddComponent<LocalVideoPicker>();
             BuildPanel();
             Refresh();
             ShowLibrary();
@@ -93,6 +95,11 @@ namespace CardboardXR.Demos.Video
             m_Player.Stop();
             m_Sphere.Show(null, default);
             ReleaseTexture();
+            if (m_Panel != null)
+            {
+                Destroy(m_Panel.gameObject);
+                m_Panel = null;
+            }
         }
 
         void OnDestroy() => ReleaseTexture();
@@ -336,8 +343,9 @@ namespace CardboardXR.Demos.Video
 
             // The library: a list of videos, a page at a time.
             m_LibraryPage = WorldUi.CreateGroup("Library", m_Panel);
-            M3.Text("Header", m_LibraryPage, "Videos", M3Theme.Type.TitleLarge, new Vector2(-60f, 220f), new Vector2(432f, 32f),
+            M3.Text("Header", m_LibraryPage, "Videos", M3Theme.Type.TitleLarge, new Vector2(-130f, 220f), new Vector2(290f, 32f),
                 alignment: TextAlignmentOptions.Left);
+            M3.Button("AddVideo", m_LibraryPage, "Add Video", M3Button.Variant.Tonal, new Vector2(124f, 220f), PickLocalVideo, width: 136f);
             M3.IconButton("Refresh", m_LibraryPage, "refresh", M3Button.Variant.Text, new Vector2(248f, 220f), () =>
             {
                 Refresh();
@@ -389,6 +397,22 @@ namespace CardboardXR.Demos.Video
             M3.Button("Next video", m_ControlsPage, "Next", M3Button.Variant.Tonal, new Vector2(0f, -128f), Next, "skip_next", width);
             M3.Button("Format", m_ControlsPage, "Format", M3Button.Variant.Tonal, new Vector2(176f, -128f), CycleFormat, "aspect_ratio",
                 width);
+        }
+
+        void PickLocalVideo()
+        {
+            if (m_Picker == null)
+                return;
+            m_Picker.Pick(copiedPath =>
+            {
+                if (string.IsNullOrEmpty(copiedPath))
+                    return;
+                Refresh();
+                var idx = m_Library.FindIndex(e => string.Equals(e.Url, copiedPath, System.StringComparison.OrdinalIgnoreCase));
+                UpdateLibraryLabels();
+                if (idx >= 0)
+                    Play(idx);
+            });
         }
 
         void Page(int step)

@@ -248,6 +248,27 @@ namespace CardboardXR.Demos.PcVr.Tests
             Assert.AreEqual(new Vector2(0f, 1f), lOff);
             Assert.AreEqual(new Vector2(0.5f, -1f), rScale);
             Assert.AreEqual(new Vector2(0.5f, 1f), rOff);
+
+            Assert.AreEqual("Hands: Auto", PcVrDemo.FormatHandRateLabel(0));
+            Assert.AreEqual("Hands: 20 Hz", PcVrDemo.FormatHandRateLabel(20));
+            Assert.AreEqual("Hands: Max", PcVrDemo.FormatHandRateLabel(-1));
+
+            bool hasHand = false;
+            float chance = 0f;
+            bool isRight = PcVrDemo.SmoothHandedness(0.8f, ref hasHand, ref chance, false);
+            Assert.IsTrue(isRight);
+            // Brief dip to 0.45 stays right due to hysteresis
+            isRight = PcVrDemo.SmoothHandedness(0.45f, ref hasHand, ref chance, isRight);
+            Assert.IsTrue(isRight);
+
+            Assert.AreEqual(0f, HandTracker.ThermalIntervalForState("nominal"), 1e-5f);
+            Assert.AreEqual(1f / 20f, HandTracker.ThermalIntervalForState("fair"), 1e-5f);
+            Assert.AreEqual(1f / 15f, HandTracker.ThermalIntervalForState("serious"), 1e-5f);
+            Assert.AreEqual(1f / 10f, HandTracker.ThermalIntervalForState("critical"), 1e-5f);
+
+            Assert.IsTrue(PcVrDemo.ShouldHoldHandGrace(true, true, 0.10f));
+            Assert.IsFalse(PcVrDemo.ShouldHoldHandGrace(true, true, 0.30f));
+            Assert.IsFalse(PcVrDemo.ShouldHoldHandGrace(true, false, 0.05f));
         }
     }
 }

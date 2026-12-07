@@ -201,6 +201,10 @@ namespace CardboardXR.Hands
         // When the palm detector may next look for a hand, and the landmarker next run.
         float m_NextSearch;
         float m_NextTrack;
+        int m_UserTrackHz;
+        bool m_InitializedRate;
+        float m_NextThermalCheck;
+        string m_LastThermalState;
 
         // Whether tracking is paused while the room is scanned, leaving the CPU to plane detection
         // (RoomBoundary.PausesHands).
@@ -303,9 +307,13 @@ namespace CardboardXR.Hands
             m_AxesVariant = LaunchOptions.GetInt("handAxes", 0);
             // The models are the largest part of the app's heat, so their rate is a launch option:
             // "handHz 10" runs the landmarker at most ten times a second, 0 on every image.
-            var handHz = LaunchOptions.GetInt("handHz", 0);
-            if (handHz > 0)
-                m_TrackInterval = 1f / handHz;
+            if (!m_InitializedRate)
+            {
+                m_InitializedRate = true;
+                m_UserTrackHz = LaunchOptions.GetInt("handHz", 0);
+                if (m_UserTrackHz > 0)
+                    m_TrackInterval = 1f / m_UserTrackHz;
+            }
             m_CameraManager.frameReceived += OnCameraFrame;
             // Only on iOS for now, where environment depth comes from the Pro models' LiDAR. ARCore
             // offers it through the same API, but a Pixel 9 Pro has no depth sensor, so its depth is
@@ -356,8 +364,44 @@ namespace CardboardXR.Hands
                 m_WasPaused = paused;
                 Debug.Log(paused ? "[Hands] Paused while the room is scanned" : "[Hands] Resumed after the scan");
             }
+            UpdateThermalRate();
             PredictJoints();
             LogStatus();
+        }
+
+        // Caps BlazeHand rate automatically when iOS enters fair/serious/critical thermal state
+        // unless the user pinned a manual rate via SetTrackHz() or "handHz".
+        public void SetTrackHz(int hz)
+        {
+            m_InitializedRate = true;
+            m_UserTrackHz = hz;
+            m_TrackInterval = hz > 0 ? 1f / hz : 0f;
+            if (hz <= 0)
+            {
+                m_LastThermalState = null;
+                m_NextThermalCheck = 0f;
+            }
+        }
+
+        public static float ThermalIntervalForState(string state) => state switch
+        {
+            "critical" => 1f / 10f,
+            "serious" => 1f / 15f,
+            "fair" => 1f / 20f,
+            _ => 0f
+        };
+
+        void UpdateThermalRate()
+        {
+            if (m_UserTrackHz > 0 || Time.unscaledTime < m_NextThermalCheck)
+                return;
+            m_NextThermalCheck = Time.unscaledTime + 2f;
+            var state = DeviceState.Supported ? DeviceState.ThermalState : "nominal";
+            if (state == m_LastThermalState)
+                return;
+            m_LastThermalState = state;
+            m_TrackInterval = ThermalIntervalForState(state);
+            Debug.Log($"[Hands] Thermal state '{state}' -> AI interval {(m_TrackInterval > 0f ? $"{1f / m_TrackInterval:F0} Hz" : "Max")}");
         }
 
         // Moves the latest result's joints on by the hand's speed for the time since their image, so

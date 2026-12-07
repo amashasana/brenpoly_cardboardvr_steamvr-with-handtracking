@@ -17,6 +17,8 @@ namespace CardboardXR.Demos.PcVr
         const string k_PrefPort = "PcVr_Port";
         const string k_PrefFramed = "PcVr_Framed";
         const string k_PrefVideo = "PcVr_Video";
+        const string k_PrefHandHz = "PcVr_HandHz";
+        const float k_HandGraceSeconds = 0.25f;
         const float k_UiUpdateInterval = 0.5f;
         const float k_ErrorLogCooldown = 5f;
         const float k_GlassOpacity = 0.72f;
@@ -42,12 +44,23 @@ namespace CardboardXR.Demos.PcVr
         M3Button m_HandsButton;
         M3Button m_FormatButton;
         M3Button m_VideoButton;
+        M3Button m_HandRateButton;
         PcVrVideoReceiver m_VideoReceiver;
         TouchScreenKeyboard m_Keyboard;
 
         bool m_Connected;
         bool m_Paused;
         bool m_VideoEnabled = true;
+        bool m_PanelHiddenByUser;
+        int m_HandRateIndex;
+        static readonly int[] k_HandRates = { 0, 20, 15, -1 }; // 0=Auto(Thermal), -1=Max
+        bool m_HasSmoothedHand;
+        float m_SmoothedRightChance;
+        bool m_SmoothedIsRight;
+        float m_LastHandTrackedTime = float.NegativeInfinity;
+        readonly Vector3[] m_LastHandJoints = new Vector3[PcVrProtocol.HandJointCount];
+        float m_LastPinchDist;
+        float m_LastPinchRatio = 1f;
         int m_SentThisWindow;
         int m_DroppedThisWindow;
         float m_WindowStart;
@@ -63,6 +76,9 @@ namespace CardboardXR.Demos.PcVr
             m_UdpPort = LaunchOptions.GetInt("pcPort", savedPort);
             m_UseFramedPacket = PlayerPrefs.GetInt(k_PrefFramed, 0) != 0;
             m_VideoEnabled = PlayerPrefs.GetInt(k_PrefVideo, 1) != 0;
+            m_HandRateIndex = Mathf.Clamp(PlayerPrefs.GetInt(k_PrefHandHz, 0), 0, k_HandRates.Length - 1);
+            m_PanelHiddenByUser = false;
+            m_HasSmoothedHand = false;
             m_WasHandTracked = false;
 
             ConnectUdp();
@@ -72,8 +88,13 @@ namespace CardboardXR.Demos.PcVr
 
             m_WindowStart = Time.unscaledTime;
             Application.onBeforeRender += OnBeforeRender;
+            if (m_Core.HandTracker != null)
+                ApplyHandRate();
             if (m_Core.Settings != null)
+            {
+                m_Core.Settings.SuppressGesture = true;
                 m_Core.Settings.OpenChanged += OnSettingsOpenChanged;
+            }
 
             Debug.Log($"[PcVr] Entered 6DoF VR Headset mode -> {m_PcIp}:{m_UdpPort} " +
                       $"(Hands: {(m_Core.HandsEnabled ? "on" : "off")}, Framed: {m_UseFramedPacket})");
@@ -83,7 +104,10 @@ namespace CardboardXR.Demos.PcVr
         {
             Application.onBeforeRender -= OnBeforeRender;
             if (m_Core != null && m_Core.Settings != null)
+            {
+                m_Core.Settings.SuppressGesture = false;
                 m_Core.Settings.OpenChanged -= OnSettingsOpenChanged;
+            }
 
             if (m_WasHandTracked && m_Connected && m_Udp != null)
             {
@@ -101,6 +125,7 @@ namespace CardboardXR.Demos.PcVr
                 Destroy(m_Panel.gameObject);
                 m_Panel = null;
             }
+            m_Core = null;
             Debug.Log("[PcVr] Exited 6DoF VR Headset mode");
         }
 
@@ -123,6 +148,11 @@ namespace CardboardXR.Demos.PcVr
         void OnDestroy()
         {
             Application.onBeforeRender -= OnBeforeRender;
+            if (m_Core != null && m_Core.Settings != null)
+            {
+                m_Core.Settings.SuppressGesture = false;
+                m_Core.Settings.OpenChanged -= OnSettingsOpenChanged;
+            }
             m_VideoReceiver?.Dispose();
             m_VideoReceiver = null;
             CloseUdp();
@@ -294,12 +324,19 @@ namespace CardboardXR.Demos.PcVr
             var handActive = m_Core.HandsEnabled && tracker != null && tracker.IsTracking;
             if (handActive)
             {
+                m_SmoothedIsRight = SmoothHandedness(tracker.HandednessScore, ref m_HasSmoothedHand,
+                    ref m_SmoothedRightChance, m_SmoothedIsRight);
+                Array.Copy(tracker.Joints, m_LastHandJoints, PcVrProtocol.HandJointCount);
+                m_LastPinchDist = tracker.PinchDistance;
+                m_LastPinchRatio = tracker.PinchRatio;
+                m_LastHandTrackedTime = Time.unscaledTime;
+
                 if (PcVrProtocol.TrySerializeHandPose(
                         true,
-                        tracker.HandednessScore >= 0.5f,
-                        tracker.PinchDistance,
-                        tracker.PinchRatio,
-                        tracker.Joints,
+                        m_SmoothedIsRight,
+                        m_LastPinchDist,
+                        m_LastPinchRatio,
+                        m_LastHandJoints,
                         ++m_HandSequence,
                         m_HandPacket))
                 {
@@ -307,11 +344,27 @@ namespace CardboardXR.Demos.PcVr
                 }
                 m_WasHandTracked = true;
             }
+            else if (ShouldHoldHandGrace(m_WasHandTracked, m_Core.HandsEnabled, Time.unscaledTime - m_LastHandTrackedTime))
+            {
+                // Hold last valid pose briefly to bridge thermal/edge-on frame skips
+                if (PcVrProtocol.TrySerializeHandPose(
+                        true,
+                        m_SmoothedIsRight,
+                        m_LastPinchDist,
+                        m_LastPinchRatio,
+                        m_LastHandJoints,
+                        ++m_HandSequence,
+                        m_HandPacket))
+                {
+                    SendPacket(m_HandPacket);
+                }
+            }
             else if (m_WasHandTracked)
             {
                 if (PcVrProtocol.TrySerializeHandPose(false, true, 0f, 1f, null, ++m_HandSequence, m_HandPacket))
                     SendPacket(m_HandPacket);
                 m_WasHandTracked = false;
+                m_HasSmoothedHand = false;
             }
         }
 
@@ -341,43 +394,48 @@ namespace CardboardXR.Demos.PcVr
         void BuildPanel()
         {
             var glass = M3Theme.WithAlpha(M3Theme.SurfaceContainer, k_GlassOpacity);
-            m_Panel = WorldUi.Panel("PcVr Panel", transform, new Vector2(468f, 320f), M3Theme.k_PanelDistance, glass);
+            m_Panel = WorldUi.Panel("PcVr Panel", transform, new Vector2(468f, 348f), M3Theme.k_PanelDistance, glass);
             WorldUi.PlaceInFront(m_Panel, m_Core.Head, M3Theme.k_PanelDistance, -10f);
 
             m_EndpointText = M3.Text("Endpoint", m_Panel, $"6DoF VR Headset  •  {m_PcIp}:{m_UdpPort}",
-                M3Theme.Type.TitleMedium, new Vector2(0f, 86f), new Vector2(428f, 32f), M3Theme.OnSurface);
+                M3Theme.Type.TitleMedium, new Vector2(-24f, 110f), new Vector2(372f, 32f), M3Theme.OnSurface);
+            M3.IconButton("ClosePanel", m_Panel, "close", M3Button.Variant.Text, new Vector2(198f, 110f), HidePanel);
 
             m_StatusText = M3.Text("Status", m_Panel,
                 m_Connected ? $"Streaming...  •  Hands: {GetHandStatusLabel()}" : $"Disconnected: {m_LastError}",
-                M3Theme.Type.BodyMedium, new Vector2(0f, 52f), new Vector2(428f, 28f),
+                M3Theme.Type.BodyMedium, new Vector2(0f, 66f), new Vector2(428f, 28f),
                 m_Connected ? M3Theme.OnSurface : M3Theme.Error);
 
             M3.Button("Recenter", m_Panel, "Recenter", M3Button.Variant.Tonal,
-                new Vector2(-138f, -8f), () => m_Core.Fusion.Recenter(), width: 128f);
+                new Vector2(-138f, 4f), () => m_Core.Fusion.Recenter(), width: 128f);
 
             m_StreamButton = M3.Button("StreamToggle", m_Panel, "Pause", M3Button.Variant.Tonal,
-                new Vector2(0f, -8f), TogglePause, width: 128f);
+                new Vector2(0f, 4f), TogglePause, width: 128f);
 
             m_HandsButton = M3.Button("HandsToggle", m_Panel,
                 m_Core.HandsEnabled ? "Hands: On" : "Hands: Off", M3Button.Variant.Tonal,
-                new Vector2(138f, -8f), ToggleHands, width: 128f);
+                new Vector2(138f, 4f), ToggleHands, width: 128f);
             m_HandsButton.Selected = m_Core.HandsEnabled;
 
             M3.Button("EditIp", m_Panel, "Edit IP", M3Button.Variant.Outlined,
-                new Vector2(-138f, -76f), OpenIpKeyboard, width: 128f);
+                new Vector2(-138f, -64f), OpenIpKeyboard, width: 128f);
 
             M3.Button("Reconnect", m_Panel, "Reconnect", M3Button.Variant.Outlined,
-                new Vector2(0f, -76f), ConnectUdp, width: 128f);
+                new Vector2(0f, -64f), ConnectUdp, width: 128f);
 
             m_FormatButton = M3.Button("PacketFormat", m_Panel,
                 m_UseFramedPacket ? "40B Framed" : "28B Raw", M3Button.Variant.Outlined,
-                new Vector2(138f, -76f), TogglePacketFormat, width: 128f);
+                new Vector2(138f, -64f), TogglePacketFormat, width: 128f);
             m_FormatButton.Selected = m_UseFramedPacket;
 
             m_VideoButton = M3.Button("VideoToggle", m_Panel,
                 m_VideoEnabled ? "Video: On" : "Video: Off", M3Button.Variant.Outlined,
-                new Vector2(0f, -134f), ToggleVideo, width: 160f);
+                new Vector2(-96f, -132f), ToggleVideo, width: 172f);
             m_VideoButton.Selected = m_VideoEnabled;
+
+            m_HandRateButton = M3.Button("HandRate", m_Panel,
+                FormatHandRateLabel(k_HandRates[m_HandRateIndex]), M3Button.Variant.Outlined,
+                new Vector2(96f, -132f), CycleHandRate, width: 172f);
         }
 
         void OpenIpKeyboard()
@@ -410,6 +468,8 @@ namespace CardboardXR.Demos.PcVr
         void ToggleHands()
         {
             m_Core.ToggleHands();
+            if (m_Core.HandsEnabled)
+                ApplyHandRate();
             if (m_HandsButton != null)
             {
                 m_HandsButton.Text = m_Core.HandsEnabled ? "Hands: On" : "Hands: Off";
@@ -446,10 +506,60 @@ namespace CardboardXR.Demos.PcVr
             Debug.Log($"[PcVr] Packet format: {(m_UseFramedPacket ? "40B Framed" : "28B Raw")}");
         }
 
+        public static bool SmoothHandedness(float rawScore, ref bool hasHand, ref float rightChance, bool currentIsRight)
+        {
+            if (!hasHand)
+            {
+                hasHand = true;
+                rightChance = rawScore;
+                return rawScore >= 0.5f;
+            }
+            rightChance = Mathf.Lerp(rightChance, rawScore, 0.25f);
+            if (currentIsRight ? rightChance < 0.40f : rightChance > 0.60f)
+                return !currentIsRight;
+            return currentIsRight;
+        }
+
+        public static bool ShouldHoldHandGrace(bool wasTracked, bool handsEnabled, float elapsedSeconds) =>
+            wasTracked && handsEnabled && elapsedSeconds >= 0f && elapsedSeconds <= k_HandGraceSeconds;
+
+        public static string FormatHandRateLabel(int rateSetting) => rateSetting switch
+        {
+            0 => "Hands: Auto",
+            < 0 => "Hands: Max",
+            _ => $"Hands: {rateSetting} Hz"
+        };
+
+        void HidePanel()
+        {
+            m_PanelHiddenByUser = true;
+            if (m_Panel != null)
+                m_Panel.gameObject.SetActive(false);
+        }
+
+        void CycleHandRate()
+        {
+            m_HandRateIndex = (m_HandRateIndex + 1) % k_HandRates.Length;
+            PlayerPrefs.SetInt(k_PrefHandHz, m_HandRateIndex);
+            PlayerPrefs.Save();
+            ApplyHandRate();
+            if (m_HandRateButton != null)
+                m_HandRateButton.Text = FormatHandRateLabel(k_HandRates[m_HandRateIndex]);
+        }
+
+        void ApplyHandRate()
+        {
+            if (m_Core?.HandTracker == null)
+                return;
+            var setting = k_HandRates[m_HandRateIndex];
+            // 0 = Auto (thermal step-down); -1 = Max (120 Hz fixed)
+            m_Core.HandTracker.SetTrackHz(setting < 0 ? 120 : setting);
+        }
+
         void OnSettingsOpenChanged(bool open)
         {
             if (m_Panel != null)
-                m_Panel.gameObject.SetActive(!open);
+                m_Panel.gameObject.SetActive(!open && !m_PanelHiddenByUser);
         }
     }
 }

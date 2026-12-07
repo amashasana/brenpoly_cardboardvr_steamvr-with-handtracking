@@ -83,6 +83,7 @@ namespace CardboardXR.Hands
         bool m_LoggedUpright;
 
         public bool IsOpen => m_Panel != null && M3Fade.IsShown(m_Panel.gameObject);
+        public bool SuppressGesture { get; set; }
 
         // Whether the panel is open, for PinchRouter: demos don't take pinches meanwhile.
         public static bool IsPanelOpen => s_Instance != null && s_Instance.IsOpen;
@@ -97,11 +98,11 @@ namespace CardboardXR.Hands
             m_Button.gameObject.SetActive(false);
         }
 
-        void OnEnable() => SettingsPanelHub.OpenRequested += Open;
+        void OnEnable() => SettingsPanelHub.OpenRequested += Toggle;
 
         void OnDisable()
         {
-            SettingsPanelHub.OpenRequested -= Open;
+            SettingsPanelHub.OpenRequested -= Toggle;
             ShowButton(false);
         }
 
@@ -120,6 +121,12 @@ namespace CardboardXR.Hands
             Debug.Log("[Settings] Pinched the palm button");
             s_Instance.Open();
             return true;
+        }
+
+        public void Toggle()
+        {
+            if (IsOpen) Close();
+            else Open();
         }
 
         // Opens the panel in front of the user, a little below eye level, facing them.
@@ -248,7 +255,12 @@ namespace CardboardXR.Hands
                 place = head.position + head.rotation * ray * k_ButtonDistance;
             }
 
-            // Not while the panel's open: it's already there.
+            // Not while the panel's open or gesture-suppressed (e.g., in 6DoF PCVR mode).
+            if (SuppressGesture)
+            {
+                seen = false;
+                facing = 0f;
+            }
             if (m_Palm.Update(seen && !IsOpen, facing, Time.unscaledDeltaTime))
             {
                 Debug.Log($"[Settings] Palm {(m_Palm.IsFacing ? "toward" : "away from")} the user " +

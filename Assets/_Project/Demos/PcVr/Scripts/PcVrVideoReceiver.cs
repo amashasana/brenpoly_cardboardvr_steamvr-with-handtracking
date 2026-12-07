@@ -111,6 +111,10 @@ namespace CardboardXR.Demos.PcVr
                 m_Texture.filterMode = FilterMode.Bilinear;
                 if (m_LeftMat != null) m_LeftMat.mainTexture = m_Texture;
                 if (m_RightMat != null) m_RightMat.mainTexture = m_Texture;
+                var eyeAspect = (w * 0.5f) / h;
+                var quadScale = new Vector3(6f * eyeAspect, 6f, 1f);
+                if (m_LeftQuad != null) m_LeftQuad.transform.localScale = quadScale;
+                if (m_RightQuad != null) m_RightQuad.transform.localScale = quadScale;
             }
 
             m_Texture.LoadRawTextureData(m_Buffer);
@@ -150,7 +154,7 @@ namespace CardboardXR.Demos.PcVr
             if (head == null || m_LeftQuad != null)
                 return;
 
-            var shader = Shader.Find("Unlit/Texture") ?? Shader.Find("Universal Render Pipeline/Unlit");
+            var shader = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Texture");
             if (shader == null)
                 return;
 
@@ -172,9 +176,9 @@ namespace CardboardXR.Demos.PcVr
             var col = go.GetComponent<Collider>();
             if (col != null) UnityEngine.Object.Destroy(col);
             go.transform.SetParent(head, false);
-            go.transform.localPosition = new Vector3(0f, 0f, 2.5f);
+            go.transform.localPosition = new Vector3(0f, 0f, 3.0f);
             go.transform.localRotation = Quaternion.identity;
-            go.transform.localScale = new Vector3(5f, 5f, 1f);
+            go.transform.localScale = new Vector3(6f, 6f, 1f);
             go.GetComponent<Renderer>().sharedMaterial = mat;
             return go;
         }

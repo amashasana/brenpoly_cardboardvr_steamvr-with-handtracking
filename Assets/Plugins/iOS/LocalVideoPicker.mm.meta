@@ -1,0 +1,22 @@
+fileFormatVersion: 2
+guid: 4a9e2b1d7c6f43018b5d9a1c3e7f2048
+PluginImporter:
+  externalObjects: {}
+  serializedVersion: 2
+  defaultValue: 0
+  platformData:
+  - first:
+      Any: 
+    second:
+      enabled: 0
+      settings: {}
+  - first:
+      iPhone: iOS
+    second:
+      enabled: 1
+      settings:
+        CompileFlags: 
+        FrameworkDependencies: UniformTypeIdentifiers
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 

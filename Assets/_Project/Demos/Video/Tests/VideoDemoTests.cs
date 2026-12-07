@@ -1,3 +1,4 @@
+using System.IO;
 using CardboardXR.Demos.Video;
 using NUnit.Framework;
 using UnityEngine;
@@ -149,5 +150,34 @@ namespace CardboardXR.Demos.Video.Tests
 
         static void AssertClose(Vector3 expected, Vector3 actual) =>
             Assert.Less(Vector3.Distance(expected, actual), 1e-5f, $"{actual} isn't {expected}");
+
+        [Test]
+        public void ImportVideoFileCopiesValidAndRejectsInvalid()
+        {
+            var tmp = Path.Combine(Path.GetTempPath(), "cbxr_vid_test_" + System.Guid.NewGuid().ToString("N"));
+            var srcDir = Path.Combine(tmp, "src");
+            var dstDir = Path.Combine(tmp, "dst");
+            Directory.CreateDirectory(srcDir);
+            try
+            {
+                var mp4 = Path.Combine(srcDir, "trip_360.mp4");
+                var txt = Path.Combine(srcDir, "notes.txt");
+                File.WriteAllBytes(mp4, new byte[] { 1, 2, 3, 4 });
+                File.WriteAllText(txt, "not a video");
+
+                Assert.IsNull(LocalVideoPicker.ImportVideoFile(txt, dstDir));
+                var first = LocalVideoPicker.ImportVideoFile(mp4, dstDir);
+                var second = LocalVideoPicker.ImportVideoFile(mp4, dstDir);
+                Assert.IsNotNull(first);
+                Assert.IsNotNull(second);
+                Assert.AreNotEqual(first, second);
+                Assert.IsTrue(File.Exists(first));
+                Assert.IsTrue(File.Exists(second));
+            }
+            finally
+            {
+                if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
+            }
+        }
     }
 }

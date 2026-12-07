@@ -74,6 +74,7 @@ struct FrameAssembly {
 
 class H264UdpDecoder {
 public:
+    ~H264UdpDecoder() { Stop(); }
     bool Start(int port, const char* allowedPcIp) {
         std::lock_guard<std::mutex> lifecycleLock(lifecycleMu_);
         StopLocked();
@@ -191,6 +192,10 @@ private:
         if (sps_.empty() || pps_.empty()) return false;
         if (session_) return true;
 
+        if (formatDesc_) {
+            CFRelease(formatDesc_);
+            formatDesc_ = nullptr;
+        }
         const uint8_t* paramSets[2] = { sps_.data(), pps_.data() };
         size_t paramSizes[2] = { sps_.size(), pps_.size() };
         OSStatus st = CMVideoFormatDescriptionCreateFromH264ParameterSets(
@@ -204,7 +209,12 @@ private:
         VTDecompressionOutputCallbackRecord cb{ OutputCallback, this };
         st = VTDecompressionSessionCreate(kCFAllocatorDefault, formatDesc_, nullptr,
                                           (__bridge CFDictionaryRef)attrs, &cb, &session_);
-        return (st == noErr && session_ != nullptr);
+        if (st != noErr || !session_) {
+            CFRelease(formatDesc_);
+            formatDesc_ = nullptr;
+            return false;
+        }
+        return true;
     }
 
     void DecodeAnnexB(const std::vector<uint8_t>& frame) {
