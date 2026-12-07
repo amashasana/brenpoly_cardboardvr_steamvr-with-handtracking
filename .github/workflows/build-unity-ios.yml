@@ -13,13 +13,23 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Add 8GB swap to prevent Unity 6 OOM (exit 137)
+        run: |
+          sudo swapoff -a || true
+          sudo rm -f /swapfile /mnt/swapfile
+          sudo fallocate -l 8G /mnt/swapfile
+          sudo chmod 600 /mnt/swapfile
+          sudo mkswap /mnt/swapfile
+          sudo swapon /mnt/swapfile
+          free -h
+
       - name: Cache Unity Library
         uses: actions/cache@v4
         with:
           path: Library
-          key: Library-iOS-${{ hashFiles('Packages/manifest.json', 'Packages/packages-lock.json') }}
+          key: Library-iOS-v2-${{ hashFiles('Packages/manifest.json', 'Packages/packages-lock.json') }}
           restore-keys: |
-            Library-iOS-
+            Library-iOS-v2-
 
       - name: Export iOS Xcode project with Unity
         uses: game-ci/unity-builder@v4
@@ -33,6 +43,7 @@ jobs:
           buildsPath: Builds
           buildName: iOS
           buildMethod: ProjectBootstrap.StereoBuilder.BuildIos
+          allowDirtyBuild: true
 
       - name: Archive exported Xcode project (preserving symlinks)
         run: |
