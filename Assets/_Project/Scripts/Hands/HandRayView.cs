@@ -25,6 +25,8 @@ namespace CardboardXR.Hands
         [Tooltip("The dot's size as an angle, in degrees, so it looks the same at any distance.")]
         [SerializeField] float m_CursorDegrees = 0.8f;
 
+        public static bool SuppressAll { get; set; }
+
         Renderer m_Cursor;
         MaterialPropertyBlock m_Block;
 
@@ -45,7 +47,7 @@ namespace CardboardXR.Hands
         void LateUpdate()
         {
             // Only shown on something the hand could take, so it reads as "this is what a pinch gets".
-            var shown = m_Rig.IsActive && m_Rig.HasGrabTarget;
+            var shown = !SuppressAll && m_Rig.IsActive && m_Rig.HasGrabTarget;
             m_Cursor.enabled = shown;
             if (!shown)
                 return;

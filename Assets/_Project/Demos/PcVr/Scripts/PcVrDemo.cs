@@ -1,6 +1,7 @@
 using System;
 using System.Net;
 using System.Net.Sockets;
+using CardboardXR.Hands;
 using CardboardXR.Stereo;
 using CardboardXR.UI;
 using TMPro;
@@ -58,6 +59,8 @@ namespace CardboardXR.Demos.PcVr
         readonly OneEuroPoseFilter m_HeadStabilizer = new();
         bool m_SavedPlacerEnabled;
         bool m_HasSavedPlacer;
+        bool m_SavedHandRigEnabled;
+        bool m_HasSavedHandRig;
         int m_SavedTargetFrameRate = -1;
         int m_HandRateIndex;
         static readonly int[] k_HandRates = { 60, -1, 30, 20 }; // 60=Original 60Hz, -1=Auto(Thermal)
@@ -98,7 +101,17 @@ namespace CardboardXR.Demos.PcVr
                 DisplayRefreshRate.Request(60);
             }
 
-            // Disable room scanning & floor plane reticle ("+" sign) in 6DoF VR Headset mode.
+            // Disable room scanning, floor reticle, hand skeleton visuals, LiDAR depth, and XRI rig in 6DoF VR Headset mode.
+            HandJointsView.SuppressAll = true;
+            HandRayView.SuppressAll = true;
+            if (m_Core.HandTracker != null)
+                m_Core.HandTracker.SuppressDepth = true;
+            if (m_Core.HandRig != null)
+            {
+                m_SavedHandRigEnabled = m_Core.HandRig.enabled;
+                m_HasSavedHandRig = true;
+                m_Core.HandRig.enabled = false;
+            }
             if (m_Core.Boundary != null)
                 m_Core.Boundary.DisableScanning = true;
             if (m_Core.Placer != null)
@@ -130,8 +143,19 @@ namespace CardboardXR.Demos.PcVr
         public override void OnDemoExit(CoreServices core)
         {
             Application.onBeforeRender -= OnBeforeRender;
+            HandJointsView.SuppressAll = false;
+            HandRayView.SuppressAll = false;
             if (m_Core != null)
             {
+                if (m_Core.HandTracker != null)
+                    m_Core.HandTracker.SuppressDepth = false;
+                if (m_HasSavedHandRig && m_Core.HandRig != null)
+                {
+                    m_Core.HandRig.enabled = m_SavedHandRigEnabled;
+                    m_HasSavedHandRig = false;
+                }
+                if (m_Core.Gaze != null)
+                    m_Core.Gaze.enabled = true;
                 if (m_Core.Boundary != null)
                     m_Core.Boundary.DisableScanning = false;
                 if (m_HasSavedPlacer && m_Core.Placer != null)
@@ -191,8 +215,19 @@ namespace CardboardXR.Demos.PcVr
         void OnDestroy()
         {
             Application.onBeforeRender -= OnBeforeRender;
+            HandJointsView.SuppressAll = false;
+            HandRayView.SuppressAll = false;
             if (m_Core != null)
             {
+                if (m_Core.HandTracker != null)
+                    m_Core.HandTracker.SuppressDepth = false;
+                if (m_HasSavedHandRig && m_Core.HandRig != null)
+                {
+                    m_Core.HandRig.enabled = m_SavedHandRigEnabled;
+                    m_HasSavedHandRig = false;
+                }
+                if (m_Core.Gaze != null)
+                    m_Core.Gaze.enabled = true;
                 if (m_Core.Boundary != null)
                     m_Core.Boundary.DisableScanning = false;
                 if (m_HasSavedPlacer && m_Core.Placer != null)
@@ -613,6 +648,18 @@ namespace CardboardXR.Demos.PcVr
             m_PanelHiddenByUser = true;
             if (m_Panel != null)
                 m_Panel.gameObject.SetActive(false);
+            UpdateGazeActive();
+        }
+
+        void UpdateGazeActive()
+        {
+            if (m_Core?.Gaze == null)
+                return;
+            bool needGaze = !m_PanelHiddenByUser || (m_Core.Settings != null && m_Core.Settings.IsOpen);
+            if (m_Core.Gaze.enabled != needGaze)
+                m_Core.Gaze.enabled = needGaze;
+            if (!needGaze && m_Core.Gaze.Reticle != null && m_Core.Gaze.Reticle.gameObject.activeSelf)
+                m_Core.Gaze.Reticle.gameObject.SetActive(false);
         }
 
         void CycleHandRate()
@@ -640,6 +687,7 @@ namespace CardboardXR.Demos.PcVr
                 m_PanelHiddenByUser = false;
             if (m_Panel != null)
                 m_Panel.gameObject.SetActive(!open && !m_PanelHiddenByUser);
+            UpdateGazeActive();
         }
     }
 }

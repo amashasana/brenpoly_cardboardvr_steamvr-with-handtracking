@@ -106,7 +106,7 @@ public:
         setsockopt(sock_, SOL_SOCKET, SO_RCVBUF, &rcvBuf, sizeof(rcvBuf));
         timeval tv{};
         tv.tv_sec = 0;
-        tv.tv_usec = 200000;
+        tv.tv_usec = 50000;
         setsockopt(sock_, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 
         sockaddr_in addr{};
@@ -152,6 +152,7 @@ private:
         DestroySession();
         sps_.clear();
         pps_.clear();
+        hasKeyframe_ = false;
         std::lock_guard<std::mutex> lock(frameMu_);
         latestBgra_.clear();
         width_ = 0;
@@ -192,6 +193,7 @@ private:
     }
 
     void DestroySession() {
+        hasKeyframe_ = false;
         if (session_) {
             VTDecompressionSessionWaitForAsynchronousFrames(session_);
             VTDecompressionSessionInvalidate(session_);
@@ -247,6 +249,7 @@ private:
 
         avcc_.clear();
         auto& avcc = avcc_;
+        bool isIdr = false;
         size_t scLen = 0;
         size_t pos = findStart(0, scLen);
         while (pos < frame.size()) {
@@ -269,6 +272,7 @@ private:
                         pps_ = std::move(newPps);
                     }
                 } else if (nalType == 5 || nalType == 1) {
+                    if (nalType == 5) isIdr = true;
                     uint32_t beLen = htonl(static_cast<uint32_t>(nalLen));
                     size_t off = avcc.size();
                     avcc.resize(off + 4 + nalLen);
@@ -281,6 +285,8 @@ private:
         }
 
         if (avcc.empty() || !EnsureSession()) return;
+        if (isIdr) hasKeyframe_ = true;
+        if (!hasKeyframe_) return;
 
         CMBlockBufferRef blockBuf = nullptr;
         if (CMBlockBufferCreateWithMemoryBlock(kCFAllocatorDefault, nullptr, avcc.size(),
@@ -354,6 +360,7 @@ private:
     std::vector<uint8_t> sps_;
     std::vector<uint8_t> pps_;
     std::vector<uint8_t> avcc_;
+    bool hasKeyframe_ = false;
 
     std::mutex frameMu_;
     std::vector<uint8_t> latestBgra_;

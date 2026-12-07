@@ -37,6 +37,8 @@ namespace CardboardXR.Hands
         [SerializeField] float m_BoneWidth = 0.006f;
         [SerializeField] float m_PinchedTipScale = 2f;
 
+        public static bool SuppressAll { get; set; }
+
         Transform[] m_Joints;
         Transform[] m_Bones;
         bool m_Shown = true;
@@ -80,7 +82,7 @@ namespace CardboardXR.Hands
 
         void LateUpdate()
         {
-            SetShown(m_Tracker.IsTracking && !(m_Passthrough != null && m_Passthrough.IsOn));
+            SetShown(!SuppressAll && m_Tracker.IsTracking && !(m_Passthrough != null && m_Passthrough.IsOn));
             if (!m_Shown)
                 return;
             var joints = m_Tracker.Joints;

@@ -179,7 +179,12 @@ namespace CardboardXR.Demos.PcVr
             go.transform.localPosition = new Vector3(0f, 0f, 3.0f);
             go.transform.localRotation = Quaternion.identity;
             go.transform.localScale = new Vector3(6f, 6f, 1f);
-            go.GetComponent<Renderer>().sharedMaterial = mat;
+            var rend = go.GetComponent<Renderer>();
+            rend.sharedMaterial = mat;
+            rend.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            rend.receiveShadows = false;
+            rend.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.Off;
+            rend.reflectionProbeUsage = UnityEngine.Rendering.ReflectionProbeUsage.Off;
             return go;
         }
 

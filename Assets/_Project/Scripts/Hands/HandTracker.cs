@@ -241,6 +241,29 @@ namespace CardboardXR.Hands
         // depth, joints and pinch (see MeasureDepth).
         readonly DepthSampler m_DepthSampler = new();
         bool m_UseDepth;
+        bool m_SuppressDepth;
+        public bool SuppressDepth
+        {
+            get => m_SuppressDepth;
+            set
+            {
+                if (m_SuppressDepth == value)
+                    return;
+                m_SuppressDepth = value;
+                if (value)
+                {
+                    m_UseDepth = false;
+                    if (m_Occlusion != null)
+                        m_Occlusion.enabled = false;
+                }
+                else if (m_Running)
+                {
+                    m_UseDepth = !m_SuppressDepth && m_Occlusion != null && Application.platform == RuntimePlatform.IPhonePlayer;
+                    if (m_UseDepth)
+                        m_Occlusion.enabled = true;
+                }
+            }
+        }
         bool m_LoggedDepth;
         // Measured over estimated palm depth, split at 20 cm, inside which the LiDAR reads long.
         readonly List<float> m_NearDepthRatios = new();
