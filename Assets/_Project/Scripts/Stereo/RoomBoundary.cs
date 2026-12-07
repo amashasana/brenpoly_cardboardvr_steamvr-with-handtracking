@@ -107,6 +107,35 @@ namespace CardboardXR.Stereo
         // Shows every surface's grid, however far away and at floor level too; for ArDebugView.
         public bool ShowAll { get; set; }
 
+        bool m_DisableScanning;
+        public bool DisableScanning
+        {
+            get => m_DisableScanning;
+            set
+            {
+                if (m_DisableScanning == value)
+                    return;
+                m_DisableScanning = value;
+                if (!value)
+                {
+                    m_WasSixDof = false;
+                }
+                else
+                {
+                    if (m_Scanning)
+                        StopScan("disabled");
+                    if (m_Planes != null)
+                    {
+                        m_Planes.enabled = false;
+                        foreach (var plane in m_Planes.trackables)
+                            plane.gameObject.SetActive(false);
+                    }
+                    Shader.SetGlobalFloat(k_RadiusId, 0f);
+                    Shader.SetGlobalFloat(k_ScanId, 0f);
+                }
+            }
+        }
+
         // Whether a scan for surfaces is running.
         public bool IsScanning => m_Scanning;
 
@@ -140,6 +169,27 @@ namespace CardboardXR.Stereo
         void Update()
         {
             var sixDof = m_Fusion.CurrentMode == HeadPoseFusion.Mode.SixDof;
+            if (m_DisableScanning)
+            {
+                if (m_Scanning)
+                    StopScan("disabled");
+                if (m_Planes != null && m_Planes.enabled)
+                    m_Planes.enabled = false;
+                if (m_Planes != null)
+                {
+                    foreach (var plane in m_Planes.trackables)
+                    {
+                        if (plane.gameObject.activeSelf)
+                            plane.gameObject.SetActive(false);
+                    }
+                }
+                if (m_ScanButton != null && m_ScanButton.gameObject.activeSelf)
+                    m_ScanButton.gameObject.SetActive(false);
+                m_ScanShown = 0f;
+                Shader.SetGlobalFloat(k_RadiusId, 0f);
+                Shader.SetGlobalFloat(k_ScanId, 0f);
+                return;
+            }
             if (sixDof != m_WasSixDof)
             {
                 m_WasSixDof = sixDof;

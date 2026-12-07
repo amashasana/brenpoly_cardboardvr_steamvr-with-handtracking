@@ -18,6 +18,7 @@ namespace CardboardXR.Demos.PcVr
         const string k_PrefFramed = "PcVr_Framed";
         const string k_PrefVideo = "PcVr_Video";
         const string k_PrefHandHz = "PcVr_HandHz";
+        const string k_PrefSmooth = "PcVr_Smooth";
         const float k_HandGraceSeconds = 0.25f;
         const float k_UiUpdateInterval = 0.5f;
         const float k_ErrorLogCooldown = 5f;
@@ -45,6 +46,7 @@ namespace CardboardXR.Demos.PcVr
         M3Button m_FormatButton;
         M3Button m_VideoButton;
         M3Button m_HandRateButton;
+        M3Button m_SmoothButton;
         PcVrVideoReceiver m_VideoReceiver;
         TouchScreenKeyboard m_Keyboard;
 
@@ -52,8 +54,13 @@ namespace CardboardXR.Demos.PcVr
         bool m_Paused;
         bool m_VideoEnabled = true;
         bool m_PanelHiddenByUser;
+        bool m_StabilizeHead = true;
+        readonly OneEuroPoseFilter m_HeadStabilizer = new();
+        bool m_SavedPlacerEnabled;
+        bool m_HasSavedPlacer;
+        int m_SavedTargetFrameRate = -1;
         int m_HandRateIndex;
-        static readonly int[] k_HandRates = { 0, 20, 15, -1 }; // 0=Auto(Thermal), -1=Max
+        static readonly int[] k_HandRates = { 60, -1, 30, 20 }; // 60=Original 60Hz, -1=Auto(Thermal)
         bool m_HasSmoothedHand;
         float m_SmoothedRightChance;
         bool m_SmoothedIsRight;
@@ -77,9 +84,29 @@ namespace CardboardXR.Demos.PcVr
             m_UseFramedPacket = PlayerPrefs.GetInt(k_PrefFramed, 0) != 0;
             m_VideoEnabled = PlayerPrefs.GetInt(k_PrefVideo, 1) != 0;
             m_HandRateIndex = Mathf.Clamp(PlayerPrefs.GetInt(k_PrefHandHz, 0), 0, k_HandRates.Length - 1);
+            m_StabilizeHead = PlayerPrefs.GetInt(k_PrefSmooth, 1) != 0;
+            m_HeadStabilizer.Reset();
             m_PanelHiddenByUser = false;
             m_HasSmoothedHand = false;
             m_WasHandTracked = false;
+
+            // Keep display & video receiver paced at >= 60 Hz on iOS.
+            m_SavedTargetFrameRate = Application.targetFrameRate;
+            if (Application.targetFrameRate > 0 && Application.targetFrameRate < 60)
+            {
+                Application.targetFrameRate = 60;
+                DisplayRefreshRate.Request(60);
+            }
+
+            // Disable room scanning & floor plane reticle ("+" sign) in 6DoF VR Headset mode.
+            if (m_Core.Boundary != null)
+                m_Core.Boundary.DisableScanning = true;
+            if (m_Core.Placer != null)
+            {
+                m_SavedPlacerEnabled = m_Core.Placer.enabled;
+                m_HasSavedPlacer = true;
+                m_Core.Placer.enabled = false;
+            }
 
             ConnectUdp();
             m_VideoReceiver = new PcVrVideoReceiver();
@@ -103,10 +130,20 @@ namespace CardboardXR.Demos.PcVr
         public override void OnDemoExit(CoreServices core)
         {
             Application.onBeforeRender -= OnBeforeRender;
-            if (m_Core != null && m_Core.Settings != null)
+            if (m_Core != null)
             {
-                m_Core.Settings.SuppressGesture = false;
-                m_Core.Settings.OpenChanged -= OnSettingsOpenChanged;
+                if (m_Core.Boundary != null)
+                    m_Core.Boundary.DisableScanning = false;
+                if (m_HasSavedPlacer && m_Core.Placer != null)
+                {
+                    m_Core.Placer.enabled = m_SavedPlacerEnabled;
+                    m_HasSavedPlacer = false;
+                }
+                if (m_Core.Settings != null)
+                {
+                    m_Core.Settings.SuppressGesture = false;
+                    m_Core.Settings.OpenChanged -= OnSettingsOpenChanged;
+                }
             }
 
             if (m_WasHandTracked && m_Connected && m_Udp != null)
@@ -125,6 +162,11 @@ namespace CardboardXR.Demos.PcVr
                 Destroy(m_Panel.gameObject);
                 m_Panel = null;
             }
+            if (m_SavedTargetFrameRate >= 0)
+            {
+                Application.targetFrameRate = m_SavedTargetFrameRate;
+                m_SavedTargetFrameRate = -1;
+            }
             m_Core = null;
             Debug.Log("[PcVr] Exited 6DoF VR Headset mode");
         }
@@ -140,6 +182,7 @@ namespace CardboardXR.Demos.PcVr
             }
             else
             {
+                m_HeadStabilizer.Reset();
                 ConnectUdp();
                 if (m_VideoEnabled) m_VideoReceiver?.Start(m_Core.Head, PcVrVideoReceiver.DefaultVideoPort, m_PcIp);
             }
@@ -148,10 +191,20 @@ namespace CardboardXR.Demos.PcVr
         void OnDestroy()
         {
             Application.onBeforeRender -= OnBeforeRender;
-            if (m_Core != null && m_Core.Settings != null)
+            if (m_Core != null)
             {
-                m_Core.Settings.SuppressGesture = false;
-                m_Core.Settings.OpenChanged -= OnSettingsOpenChanged;
+                if (m_Core.Boundary != null)
+                    m_Core.Boundary.DisableScanning = false;
+                if (m_HasSavedPlacer && m_Core.Placer != null)
+                {
+                    m_Core.Placer.enabled = m_SavedPlacerEnabled;
+                    m_HasSavedPlacer = false;
+                }
+                if (m_Core.Settings != null)
+                {
+                    m_Core.Settings.SuppressGesture = false;
+                    m_Core.Settings.OpenChanged -= OnSettingsOpenChanged;
+                }
             }
             m_VideoReceiver?.Dispose();
             m_VideoReceiver = null;
@@ -229,6 +282,8 @@ namespace CardboardXR.Demos.PcVr
                     m_PcIp = ip;
                     m_UdpPort = port;
                     ConnectUdp();
+                    if (m_VideoEnabled)
+                        m_VideoReceiver?.Start(m_Core.Head, PcVrVideoReceiver.DefaultVideoPort, m_PcIp);
                     if (m_EndpointText != null)
                         m_EndpointText.text = $"6DoF VR Headset  •  {m_PcIp}:{m_UdpPort}";
                 }
@@ -297,10 +352,15 @@ namespace CardboardXR.Demos.PcVr
             if (!m_Connected || m_Paused || m_Core == null || m_Udp == null)
                 return;
 
+            var headPos = m_Core.Head.position;
+            var headRot = m_Core.Head.rotation;
+            if (m_StabilizeHead)
+                m_HeadStabilizer.Filter(headPos, headRot, Time.unscaledTimeAsDouble, out headPos, out headRot);
+
             byte[] headPayload;
             if (m_UseFramedPacket)
             {
-                if (!PcVrProtocol.TrySerializeFramedPose(m_Core.Head.position, m_Core.Head.rotation, ++m_Sequence,
+                if (!PcVrProtocol.TrySerializeFramedPose(headPos, headRot, ++m_Sequence,
                         m_FramedPacket))
                 {
                     m_DroppedThisWindow++;
@@ -310,7 +370,7 @@ namespace CardboardXR.Demos.PcVr
             }
             else
             {
-                if (!PcVrProtocol.TrySerializePose(m_Core.Head.position, m_Core.Head.rotation, m_RawPacket))
+                if (!PcVrProtocol.TrySerializePose(headPos, headRot, m_RawPacket))
                 {
                     m_DroppedThisWindow++;
                     return;
@@ -430,12 +490,17 @@ namespace CardboardXR.Demos.PcVr
 
             m_VideoButton = M3.Button("VideoToggle", m_Panel,
                 m_VideoEnabled ? "Video: On" : "Video: Off", M3Button.Variant.Outlined,
-                new Vector2(-96f, -132f), ToggleVideo, width: 172f);
+                new Vector2(-138f, -132f), ToggleVideo, width: 128f);
             m_VideoButton.Selected = m_VideoEnabled;
 
             m_HandRateButton = M3.Button("HandRate", m_Panel,
                 FormatHandRateLabel(k_HandRates[m_HandRateIndex]), M3Button.Variant.Outlined,
-                new Vector2(96f, -132f), CycleHandRate, width: 172f);
+                new Vector2(0f, -132f), CycleHandRate, width: 128f);
+
+            m_SmoothButton = M3.Button("HeadSmooth", m_Panel,
+                m_StabilizeHead ? "Smooth: On" : "Smooth: Off", M3Button.Variant.Outlined,
+                new Vector2(138f, -132f), ToggleSmooth, width: 128f);
+            m_SmoothButton.Selected = m_StabilizeHead;
         }
 
         void OpenIpKeyboard()
@@ -525,10 +590,23 @@ namespace CardboardXR.Demos.PcVr
 
         public static string FormatHandRateLabel(int rateSetting) => rateSetting switch
         {
-            0 => "Hands: Auto",
-            < 0 => "Hands: Max",
+            < 0 => "Hands: Auto",
+            0 => "Hands: 60 Hz",
             _ => $"Hands: {rateSetting} Hz"
         };
+
+        void ToggleSmooth()
+        {
+            m_StabilizeHead = !m_StabilizeHead;
+            m_HeadStabilizer.Reset();
+            PlayerPrefs.SetInt(k_PrefSmooth, m_StabilizeHead ? 1 : 0);
+            PlayerPrefs.Save();
+            if (m_SmoothButton != null)
+            {
+                m_SmoothButton.Text = m_StabilizeHead ? "Smooth: On" : "Smooth: Off";
+                m_SmoothButton.Selected = m_StabilizeHead;
+            }
+        }
 
         void HidePanel()
         {
@@ -552,12 +630,14 @@ namespace CardboardXR.Demos.PcVr
             if (m_Core?.HandTracker == null)
                 return;
             var setting = k_HandRates[m_HandRateIndex];
-            // 0 = Auto (thermal step-down); -1 = Max (120 Hz fixed)
-            m_Core.HandTracker.SetTrackHz(setting < 0 ? 120 : setting);
+            // 60 -> 0 (every 60 Hz camera frame); -1 -> Auto (thermal step-down); >0 -> fixed Hz
+            m_Core.HandTracker.SetTrackHz(setting == 60 ? 0 : setting);
         }
 
         void OnSettingsOpenChanged(bool open)
         {
+            if (open)
+                m_PanelHiddenByUser = false;
             if (m_Panel != null)
                 m_Panel.gameObject.SetActive(!open && !m_PanelHiddenByUser);
         }

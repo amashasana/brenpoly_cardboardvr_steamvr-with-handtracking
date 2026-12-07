@@ -20,6 +20,11 @@ namespace CardboardXR.Demos.Video
 
         public void Pick(Action<string> onComplete)
         {
+            if (m_OnComplete != null)
+            {
+                onComplete?.Invoke(null);
+                return;
+            }
             m_OnComplete = onComplete;
 #if UNITY_EDITOR
             var path = UnityEditor.EditorUtility.OpenFilePanel("Select 360/180 Video", "", "mp4,mov,m4v,webm");

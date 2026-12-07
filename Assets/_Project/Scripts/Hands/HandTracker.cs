@@ -309,10 +309,7 @@ namespace CardboardXR.Hands
             // "handHz 10" runs the landmarker at most ten times a second, 0 on every image.
             if (!m_InitializedRate)
             {
-                m_InitializedRate = true;
-                m_UserTrackHz = LaunchOptions.GetInt("handHz", 0);
-                if (m_UserTrackHz > 0)
-                    m_TrackInterval = 1f / m_UserTrackHz;
+                SetTrackHz(LaunchOptions.GetInt("handHz", 0));
             }
             m_CameraManager.frameReceived += OnCameraFrame;
             // Only on iOS for now, where environment depth comes from the Pro models' LiDAR. ARCore
@@ -369,14 +366,14 @@ namespace CardboardXR.Hands
             LogStatus();
         }
 
-        // Caps BlazeHand rate automatically when iOS enters fair/serious/critical thermal state
-        // unless the user pinned a manual rate via SetTrackHz() or "handHz".
+        // Sets BlazeHand rate: 0 or 60 runs on every 60 Hz camera image (original behavior),
+        // -1 enables automatic thermal step-down, and >0 pins a fixed Hz ceiling.
         public void SetTrackHz(int hz)
         {
             m_InitializedRate = true;
             m_UserTrackHz = hz;
-            m_TrackInterval = hz > 0 ? 1f / hz : 0f;
-            if (hz <= 0)
+            m_TrackInterval = (hz > 0 && hz < 60) ? 1f / hz : 0f;
+            if (hz < 0)
             {
                 m_LastThermalState = null;
                 m_NextThermalCheck = 0f;
@@ -393,7 +390,7 @@ namespace CardboardXR.Hands
 
         void UpdateThermalRate()
         {
-            if (m_UserTrackHz > 0 || Time.unscaledTime < m_NextThermalCheck)
+            if (m_UserTrackHz != -1 || Time.unscaledTime < m_NextThermalCheck)
                 return;
             m_NextThermalCheck = Time.unscaledTime + 2f;
             var state = DeviceState.Supported ? DeviceState.ThermalState : "nominal";

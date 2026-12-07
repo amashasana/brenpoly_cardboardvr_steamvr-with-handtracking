@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using CardboardXR.Demos;
 using CardboardXR.Hands;
 using CardboardXR.Stereo;
@@ -250,9 +250,9 @@ namespace CardboardXR.Demos.PcVr.Tests
             Assert.AreEqual(new Vector2(0.5f, -1f), rScale);
             Assert.AreEqual(new Vector2(0.5f, 1f), rOff);
 
-            Assert.AreEqual("Hands: Auto", PcVrDemo.FormatHandRateLabel(0));
+            Assert.AreEqual("Hands: 60 Hz", PcVrDemo.FormatHandRateLabel(60));
             Assert.AreEqual("Hands: 20 Hz", PcVrDemo.FormatHandRateLabel(20));
-            Assert.AreEqual("Hands: Max", PcVrDemo.FormatHandRateLabel(-1));
+            Assert.AreEqual("Hands: Auto", PcVrDemo.FormatHandRateLabel(-1));
 
             bool hasHand = false;
             float chance = 0f;
@@ -271,6 +271,35 @@ namespace CardboardXR.Demos.PcVr.Tests
             Assert.IsFalse(PcVrDemo.ShouldHoldHandGrace(true, true, 0.30f));
             Assert.IsFalse(PcVrDemo.ShouldHoldHandGrace(true, false, 0.05f));
         }
+
+        [Test]
+        public void OneEuroPoseFilter_SmoothsJitterAndTracksFastMotion()
+        {
+            var filter = new OneEuroPoseFilter();
+            filter.Filter(Vector3.zero, Quaternion.identity, 1.0, out var p0, out var r0);
+            Assert.AreEqual(Vector3.zero, p0);
+            Assert.AreEqual(Quaternion.identity, r0);
+
+            // Small micro-jitter at 60 Hz should be damped
+            var jitterPos = new Vector3(0.01f, -0.01f, 0.005f);
+            var jitterRot = Quaternion.Euler(1.5f, -1.5f, 0f);
+            filter.Filter(jitterPos, jitterRot, 1.0 + 1.0 / 60.0, out var p1, out var r1);
+            Assert.Less(p1.magnitude, jitterPos.magnitude);
+            Assert.Less(Quaternion.Angle(Quaternion.identity, r1), Quaternion.Angle(Quaternion.identity, jitterRot));
+
+            // Fast motion should converge quickly with low lag
+            double t = 1.0 + 1.0 / 60.0;
+            Vector3 pFast = p1;
+            for (int i = 0; i < 15; i++)
+            {
+                t += 1.0 / 60.0;
+                filter.Filter(new Vector3(1.0f, 0f, 0f), Quaternion.Euler(0f, 60f, 0f), t, out pFast, out _);
+            }
+            Assert.Greater(pFast.x, 0.85f);
+
+            // Non-monotonic timestamp should hold previous filtered pose safely
+            filter.Filter(new Vector3(5f, 5f, 5f), Quaternion.Euler(90f, 0f, 0f), 1.0, out var pHold, out _);
+            Assert.AreEqual(pFast, pHold);
+        }
     }
 }
-

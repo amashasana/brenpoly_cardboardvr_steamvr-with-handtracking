@@ -1,4 +1,4 @@
-﻿{
+{
     "name": "CardboardXR.Demos.PcVr.Tests",
     "rootNamespace": "CardboardXR.Demos.PcVr.Tests",
     "references": [
@@ -25,4 +25,3 @@
     "versionDefines": [],
     "noEngineReferences": false
 }
-

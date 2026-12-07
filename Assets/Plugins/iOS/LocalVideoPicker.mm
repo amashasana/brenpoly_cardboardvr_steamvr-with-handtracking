@@ -41,7 +41,10 @@ static PcVrVideoPickerDelegate* g_pickerDelegate = nil;
         NSString* copiedPath = @"";
         NSFileManager* fm = [NSFileManager defaultManager];
         if (dest.length > 0) {
-            [fm createDirectoryAtPath:dest withIntermediateDirectories:YES attributes:nil error:nil];
+            NSError* dirErr = nil;
+            if (![fm createDirectoryAtPath:dest withIntermediateDirectories:YES attributes:nil error:&dirErr] && dirErr != nil) {
+                NSLog(@"[Video] Failed to create video folder %@: %@", dest, dirErr.localizedDescription);
+            }
             NSString* baseName = srcUrl.lastPathComponent.length > 0 ? srcUrl.lastPathComponent : @"video.mp4";
             NSString* stem = [baseName stringByDeletingPathExtension];
             NSString* ext = [baseName pathExtension];
@@ -56,6 +59,8 @@ static PcVrVideoPickerDelegate* g_pickerDelegate = nil;
             NSError* err = nil;
             if ([fm copyItemAtURL:srcUrl toURL:[NSURL fileURLWithPath:target] error:&err]) {
                 copiedPath = target;
+            } else if (err != nil) {
+                NSLog(@"[Video] Failed to copy picked video to %@: %@", target, err.localizedDescription);
             }
         }
         if (accessing) {

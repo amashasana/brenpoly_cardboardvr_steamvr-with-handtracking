@@ -35,6 +35,15 @@ namespace CardboardXR.Demos.PcVr
         public static Vector3 ToOpenVrPosition(Vector3 unityPosition) =>
             new(unityPosition.x, unityPosition.y, -unityPosition.z);
 
+        public static Quaternion NormalizeOrIdentity(Quaternion q)
+        {
+            var sqrMag = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
+            if (sqrMag < 1e-8f || float.IsNaN(sqrMag) || float.IsInfinity(sqrMag))
+                return Quaternion.identity;
+            var invMag = 1f / Mathf.Sqrt(sqrMag);
+            return new Quaternion(q.x * invMag, q.y * invMag, q.z * invMag, q.w * invMag);
+        }
+
         public static Quaternion ToOpenVrRotation(Quaternion unityRotation)
         {
             var sqrMag = unityRotation.x * unityRotation.x + unityRotation.y * unityRotation.y +
@@ -361,6 +370,92 @@ namespace CardboardXR.Demos.PcVr
                 return address.IsIPv6Multicast;
             var bytes = address.GetAddressBytes();
             return bytes.Length == 4 && bytes[0] >= 224 && bytes[0] <= 239;
+        }
+    }
+
+    // Adaptive One-Euro filter for 6DoF head position & rotation: suppresses ARKit micro-jitter
+    // when holding still while keeping near-zero lag during fast head turns.
+    public sealed class OneEuroPoseFilter
+    {
+        readonly float m_PosMinCutoff;
+        readonly float m_PosBeta;
+        readonly float m_RotMinCutoff;
+        readonly float m_RotBeta;
+        readonly float m_DCutoff;
+
+        bool m_Initialized;
+        double m_LastTime;
+        Vector3 m_Pos;
+        Vector3 m_PosDeriv;
+        Quaternion m_Rot = Quaternion.identity;
+        float m_RotSpeed;
+
+        public OneEuroPoseFilter(float posMinCutoff = 2.0f, float posBeta = 25.0f,
+            float rotMinCutoff = 3.5f, float rotBeta = 35.0f, float dCutoff = 1.0f)
+        {
+            m_PosMinCutoff = posMinCutoff;
+            m_PosBeta = posBeta;
+            m_RotMinCutoff = rotMinCutoff;
+            m_RotBeta = rotBeta;
+            m_DCutoff = dCutoff;
+        }
+
+        public void Reset()
+        {
+            m_Initialized = false;
+            m_PosDeriv = Vector3.zero;
+            m_RotSpeed = 0f;
+        }
+
+        public void Filter(Vector3 rawPos, Quaternion rawRot, double timeSec, out Vector3 outPos, out Quaternion outRot)
+        {
+            rawRot = PcVrProtocol.NormalizeOrIdentity(rawRot);
+            if (!m_Initialized)
+            {
+                m_Initialized = true;
+                m_LastTime = timeSec;
+                m_Pos = rawPos;
+                m_PosDeriv = Vector3.zero;
+                m_Rot = rawRot;
+                m_RotSpeed = 0f;
+                outPos = rawPos;
+                outRot = rawRot;
+                return;
+            }
+
+            double dtD = timeSec - m_LastTime;
+            if (dtD <= 1e-5)
+            {
+                outPos = m_Pos;
+                outRot = m_Rot;
+                return;
+            }
+            float dt = Mathf.Clamp((float)dtD, 1e-4f, 0.1f);
+            m_LastTime = timeSec;
+
+            // Position One-Euro
+            Vector3 dPos = (rawPos - m_Pos) / dt;
+            m_PosDeriv = Vector3.Lerp(m_PosDeriv, dPos, Alpha(m_DCutoff, dt));
+            float posCutoff = m_PosMinCutoff + m_PosBeta * m_PosDeriv.magnitude;
+            m_Pos = Vector3.Lerp(m_Pos, rawPos, Alpha(posCutoff, dt));
+
+            // Rotation One-Euro (shortest-arc SLERP)
+            if (Quaternion.Dot(m_Rot, rawRot) < 0f)
+                rawRot = new Quaternion(-rawRot.x, -rawRot.y, -rawRot.z, -rawRot.w);
+            float angRad = Quaternion.Angle(m_Rot, rawRot) * Mathf.Deg2Rad;
+            float dRot = angRad / dt;
+            m_RotSpeed = Mathf.Lerp(m_RotSpeed, dRot, Alpha(m_DCutoff, dt));
+            float rotCutoff = m_RotMinCutoff + m_RotBeta * m_RotSpeed;
+            m_Rot = Quaternion.Slerp(m_Rot, rawRot, Alpha(rotCutoff, dt));
+
+            outPos = m_Pos;
+            outRot = m_Rot;
+        }
+
+        static float Alpha(float cutoff, float dt)
+        {
+            float tau = 1f / (2f * Mathf.PI * Mathf.Max(cutoff, 0.01f));
+            return 1f / (1f + tau / dt);
         }
     }
 }

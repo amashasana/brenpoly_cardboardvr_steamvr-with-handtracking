@@ -405,6 +405,8 @@ namespace CardboardXR.Demos.Video
                 return;
             m_Picker.Pick(copiedPath =>
             {
+                if (this == null || m_Core == null || m_Panel == null)
+                    return;
                 if (string.IsNullOrEmpty(copiedPath))
                     return;
                 Refresh();

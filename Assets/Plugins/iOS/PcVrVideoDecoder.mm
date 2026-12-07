@@ -38,19 +38,23 @@ struct FrameAssembly {
     uint32_t frameId = 0;
     uint16_t chunkCount = 0;
     uint16_t received = 0;
-    std::vector<uint8_t> seen;
-    std::vector<std::vector<uint8_t>> chunks;
+    std::vector<uint8_t> seen = std::vector<uint8_t>(kMaxChunks, 0);
+    std::vector<uint16_t> lengths = std::vector<uint16_t>(kMaxChunks, 0);
+    std::vector<uint8_t> flatBuf = std::vector<uint8_t>(static_cast<size_t>(kMaxChunks) * kMaxPayload);
 
     void Reset(uint32_t id, uint16_t count) {
         frameId = id;
         chunkCount = count;
         received = 0;
-        seen.assign(count, 0);
-        chunks.assign(count, {});
+        std::fill_n(seen.begin(), count, 0);
+        std::fill_n(lengths.begin(), count, 0);
     }
 
     bool AddChunk(const PcVrVideoChunkHeader& hdr, const uint8_t* data, std::vector<uint8_t>& outFrame) {
-        if (chunkCount != 0 && static_cast<int32_t>(hdr.frameId - frameId) < 0) {
+        int32_t delta = static_cast<int32_t>(hdr.frameId - frameId);
+        bool isKeyframe = (hdr.flags & 1) != 0;
+        // Allow wrap/restart if keyframe or large backward jump (streamer restarted)
+        if (chunkCount != 0 && delta < 0 && delta > -60 && !isKeyframe) {
             return false; // Ignore stale out-of-order frame
         }
         if (hdr.frameId != frameId || hdr.chunkCount != chunkCount) {
@@ -58,15 +62,20 @@ struct FrameAssembly {
         }
         if (hdr.chunkIndex >= chunkCount || seen[hdr.chunkIndex]) return false;
         seen[hdr.chunkIndex] = 1;
-        chunks[hdr.chunkIndex].assign(data, data + hdr.payloadBytes);
+        lengths[hdr.chunkIndex] = hdr.payloadBytes;
+        std::memcpy(flatBuf.data() + static_cast<size_t>(hdr.chunkIndex) * kMaxPayload, data, hdr.payloadBytes);
         ++received;
         if (received < chunkCount) return false;
 
         size_t total = 0;
-        for (const auto& c : chunks) total += c.size();
-        outFrame.clear();
-        outFrame.reserve(total);
-        for (const auto& c : chunks) outFrame.insert(outFrame.end(), c.begin(), c.end());
+        for (uint16_t i = 0; i < chunkCount; ++i) total += lengths[i];
+        outFrame.resize(total);
+        size_t off = 0;
+        for (uint16_t i = 0; i < chunkCount; ++i) {
+            uint16_t len = lengths[i];
+            std::memcpy(outFrame.data() + off, flatBuf.data() + static_cast<size_t>(i) * kMaxPayload, len);
+            off += len;
+        }
         chunkCount = 0;
         return true;
     }
@@ -85,13 +94,15 @@ public:
             if (inet_pton(AF_INET, allowedPcIp, &parsed) == 1) {
                 allowedIpV4_ = parsed.s_addr;
                 hasAllowedIp_ = true;
+            } else {
+                NSLog(@"[PcVrVideo] Invalid allowedPcIp '%s'; ignoring IP filter", allowedPcIp);
             }
         }
 
         sock_ = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
         if (sock_ < 0) return false;
 
-        int rcvBuf = 2 * 1024 * 1024;
+        int rcvBuf = 4 * 1024 * 1024;
         setsockopt(sock_, SOL_SOCKET, SO_RCVBUF, &rcvBuf, sizeof(rcvBuf));
         timeval tv{};
         tv.tv_sec = 0;
@@ -164,10 +175,15 @@ private:
             self->width_ = w;
             self->height_ = h;
             self->latestBgra_.resize(static_cast<size_t>(w) * h * 4);
-            for (int y = 0; y < h; ++y) {
-                std::memcpy(self->latestBgra_.data() + static_cast<size_t>(y) * w * 4,
-                            src + static_cast<size_t>(y) * stride,
-                            static_cast<size_t>(w) * 4);
+            const size_t rowBytes = static_cast<size_t>(w) * 4;
+            if (stride == rowBytes) {
+                std::memcpy(self->latestBgra_.data(), src, rowBytes * static_cast<size_t>(h));
+            } else {
+                for (int y = 0; y < h; ++y) {
+                    std::memcpy(self->latestBgra_.data() + static_cast<size_t>(y) * rowBytes,
+                                src + static_cast<size_t>(y) * stride,
+                                rowBytes);
+                }
             }
             self->hasNewFrame_ = true;
             ++self->decodedInWindow_;
@@ -214,6 +230,7 @@ private:
             formatDesc_ = nullptr;
             return false;
         }
+        VTSessionSetProperty(session_, kVTDecompressionPropertyKey_RealTime, kCFBooleanTrue);
         return true;
     }
 
@@ -228,7 +245,8 @@ private:
             return frame.size();
         };
 
-        std::vector<uint8_t> avcc;
+        avcc_.clear();
+        auto& avcc = avcc_;
         size_t scLen = 0;
         size_t pos = findStart(0, scLen);
         while (pos < frame.size()) {
@@ -280,7 +298,7 @@ private:
         if (CMSampleBufferCreateReady(kCFAllocatorDefault, blockBuf, formatDesc_, 1, 0, nullptr,
                                       1, &sampleSize, &sampleBuf) == noErr && sampleBuf) {
             VTDecodeInfoFlags infoFlags = 0;
-            VTDecompressionSessionDecodeFrame(session_, sampleBuf, 0, nullptr, &infoFlags);
+            VTDecompressionSessionDecodeFrame(session_, sampleBuf, kVTDecodeFrame_EnableAsynchronousDecompression, nullptr, &infoFlags);
             CFRelease(sampleBuf);
         }
         CFRelease(blockBuf);
@@ -335,6 +353,7 @@ private:
     VTDecompressionSessionRef session_ = nullptr;
     std::vector<uint8_t> sps_;
     std::vector<uint8_t> pps_;
+    std::vector<uint8_t> avcc_;
 
     std::mutex frameMu_;
     std::vector<uint8_t> latestBgra_;
