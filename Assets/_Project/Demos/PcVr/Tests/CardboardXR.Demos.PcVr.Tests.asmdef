@@ -1,4 +1,4 @@
-{
+﻿{
     "name": "CardboardXR.Demos.PcVr.Tests",
     "rootNamespace": "CardboardXR.Demos.PcVr.Tests",
     "references": [
@@ -6,6 +6,7 @@
         "UnityEditor.TestRunner",
         "CardboardXR.Demos",
         "CardboardXR.Demos.PcVr",
+        "CardboardXR.Hands",
         "CardboardXR.Stereo"
     ],
     "includePlatforms": [
@@ -24,3 +25,4 @@
     "versionDefines": [],
     "noEngineReferences": false
 }
+
