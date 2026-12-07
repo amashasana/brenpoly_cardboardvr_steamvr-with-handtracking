@@ -1,6 +1,7 @@
 using System;
 using CardboardXR.Demos;
 using CardboardXR.Stereo;
+using System.Buffers.Binary;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -218,6 +219,35 @@ namespace CardboardXR.Demos.PcVr.Tests
             Assert.IsTrue(PcVrDemo.FormatStreamStatus(true, true, 0, 0, "Off", "").Contains("Stream paused"));
             Assert.IsTrue(PcVrDemo.FormatStreamStatus(true, false, 120, 0, "Live (21j)", "").Contains("120 Hz"));
             Assert.IsTrue(PcVrDemo.FormatStreamStatus(true, false, 120, 3, "Off", "").Contains("3 drops"));
+        }
+
+        [Test]
+        public void VideoChunkHeader_ParsesValidAndRejectsInvalid()
+        {
+            var pkt = new byte[PcVrVideoReceiver.VideoHeaderBytes + 10];
+            BinaryPrimitives.WriteUInt32LittleEndian(pkt.AsSpan(0, 4), PcVrVideoReceiver.VideoMagic);
+            BinaryPrimitives.WriteUInt32LittleEndian(pkt.AsSpan(4, 4), 77u);
+            BinaryPrimitives.WriteUInt16LittleEndian(pkt.AsSpan(8, 2), 1);
+            BinaryPrimitives.WriteUInt16LittleEndian(pkt.AsSpan(10, 2), 3);
+            BinaryPrimitives.WriteUInt16LittleEndian(pkt.AsSpan(12, 2), 10);
+            pkt[14] = 1;
+
+            Assert.IsTrue(PcVrVideoReceiver.TryParseVideoChunkHeader(pkt, out var frameId, out var idx, out var count, out var len, out var flags));
+            Assert.AreEqual(77u, frameId);
+            Assert.AreEqual(1, idx);
+            Assert.AreEqual(3, count);
+            Assert.AreEqual(10, len);
+            Assert.AreEqual(1, flags);
+
+            pkt[0] = 0; // Corrupt magic
+            Assert.IsFalse(PcVrVideoReceiver.TryParseVideoChunkHeader(pkt, out _, out _, out _, out _, out _));
+
+            PcVrVideoReceiver.CreateEyeUvParams(false, out var lScale, out var lOff);
+            PcVrVideoReceiver.CreateEyeUvParams(true, out var rScale, out var rOff);
+            Assert.AreEqual(new Vector2(0.5f, -1f), lScale);
+            Assert.AreEqual(new Vector2(0f, 1f), lOff);
+            Assert.AreEqual(new Vector2(0.5f, -1f), rScale);
+            Assert.AreEqual(new Vector2(0.5f, 1f), rOff);
         }
     }
 }

@@ -56,3 +56,7 @@ zsh Tools/build_and_run.sh --ei demo 5 --es pcIp 192.168.1.50 --ei pcPort 9946
 ```
 
 Or on iOS via environment variables (`CARDBOARDXR_pcIp`, `CARDBOARDXR_pcPort`).
+
+## PC-to-Phone Video Streaming (UDP 9945)
+- Receives hardware-decoded H.264 stereo SBS video on UDP port `9945` via iOS `VideoToolbox` (`PcVrVideoDecoder.mm`).
+- Ensure `NSLocalNetworkUsageDescription` is present in the Xcode `Info.plist` so iOS allows LAN UDP send/receive.

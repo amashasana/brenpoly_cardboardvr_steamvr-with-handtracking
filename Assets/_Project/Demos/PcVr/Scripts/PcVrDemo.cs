@@ -16,6 +16,7 @@ namespace CardboardXR.Demos.PcVr
         const string k_PrefIp = "PcVr_Ip";
         const string k_PrefPort = "PcVr_Port";
         const string k_PrefFramed = "PcVr_Framed";
+        const string k_PrefVideo = "PcVr_Video";
         const float k_UiUpdateInterval = 0.5f;
         const float k_ErrorLogCooldown = 5f;
         const float k_GlassOpacity = 0.72f;
@@ -40,10 +41,13 @@ namespace CardboardXR.Demos.PcVr
         M3Button m_StreamButton;
         M3Button m_HandsButton;
         M3Button m_FormatButton;
+        M3Button m_VideoButton;
+        PcVrVideoReceiver m_VideoReceiver;
         TouchScreenKeyboard m_Keyboard;
 
         bool m_Connected;
         bool m_Paused;
+        bool m_VideoEnabled = true;
         int m_SentThisWindow;
         int m_DroppedThisWindow;
         float m_WindowStart;
@@ -58,9 +62,12 @@ namespace CardboardXR.Demos.PcVr
             m_PcIp = LaunchOptions.GetString("pcIp", savedIp);
             m_UdpPort = LaunchOptions.GetInt("pcPort", savedPort);
             m_UseFramedPacket = PlayerPrefs.GetInt(k_PrefFramed, 0) != 0;
+            m_VideoEnabled = PlayerPrefs.GetInt(k_PrefVideo, 1) != 0;
             m_WasHandTracked = false;
 
             ConnectUdp();
+            m_VideoReceiver = new PcVrVideoReceiver();
+            if (m_VideoEnabled) m_VideoReceiver.Start(m_Core.Head, PcVrVideoReceiver.DefaultVideoPort, m_PcIp);
             BuildPanel();
 
             m_WindowStart = Time.unscaledTime;
@@ -86,6 +93,8 @@ namespace CardboardXR.Demos.PcVr
             }
 
             m_Keyboard = null;
+            m_VideoReceiver?.Dispose();
+            m_VideoReceiver = null;
             CloseUdp();
             if (m_Panel != null)
             {
@@ -100,20 +109,29 @@ namespace CardboardXR.Demos.PcVr
             if (m_Core == null)
                 return;
             if (appPaused)
+            {
+                m_VideoReceiver?.Stop();
                 CloseUdp();
+            }
             else
+            {
                 ConnectUdp();
+                if (m_VideoEnabled) m_VideoReceiver?.Start(m_Core.Head, PcVrVideoReceiver.DefaultVideoPort, m_PcIp);
+            }
         }
 
         void OnDestroy()
         {
             Application.onBeforeRender -= OnBeforeRender;
+            m_VideoReceiver?.Dispose();
+            m_VideoReceiver = null;
             CloseUdp();
         }
 
         void Update()
         {
             PollKeyboard();
+            if (m_VideoEnabled) m_VideoReceiver?.Update();
             if (m_StatusText == null)
                 return;
 
@@ -128,7 +146,9 @@ namespace CardboardXR.Demos.PcVr
 
             var handStatus = GetHandStatusLabel();
             m_StatusText.color = !m_Connected ? M3Theme.Error : (m_Paused ? M3Theme.OnSurfaceVariant : M3Theme.OnSurface);
-            m_StatusText.text = FormatStreamStatus(m_Connected, m_Paused, hz, m_DroppedThisWindow, handStatus, m_LastError);
+            var vfps = m_VideoReceiver != null ? m_VideoReceiver.VideoFps : 0;
+            var vrun = m_VideoReceiver != null && m_VideoReceiver.IsRunning;
+            m_StatusText.text = FormatStreamStatus(m_Connected, m_Paused, hz, m_DroppedThisWindow, handStatus, m_LastError, vfps, m_VideoEnabled, vrun);
 
             m_DroppedThisWindow = 0;
             if (m_HandsButton != null && m_Core != null)
@@ -153,15 +173,17 @@ namespace CardboardXR.Demos.PcVr
         }
 
         public static string FormatStreamStatus(bool connected, bool paused, int hz, int drops, string handStatus,
-            string lastError)
+            string lastError, int videoFps = 0, bool videoEnabled = false, bool videoRunning = true)
         {
             if (!connected)
                 return $"Disconnected: {lastError}";
             if (paused)
                 return $"Stream paused  •  Hands: {handStatus}";
+            var vidState = !videoRunning ? "N/A" : (videoFps > 0 ? $"{videoFps} fps" : "Wait");
+            var vid = videoEnabled ? $"  •  Video: {vidState}" : "";
             return drops > 0
-                ? $"Streaming {hz} Hz ({drops} drops)  •  Hands: {handStatus}"
-                : $"Streaming {hz} Hz  •  Hands: {handStatus}";
+                ? $"Streaming {hz} Hz ({drops} drops)  •  Hands: {handStatus}{vid}"
+                : $"Streaming {hz} Hz  •  Hands: {handStatus}{vid}";
         }
 
         void PollKeyboard()
@@ -319,7 +341,7 @@ namespace CardboardXR.Demos.PcVr
         void BuildPanel()
         {
             var glass = M3Theme.WithAlpha(M3Theme.SurfaceContainer, k_GlassOpacity);
-            m_Panel = WorldUi.Panel("PcVr Panel", transform, new Vector2(468f, 260f), M3Theme.k_PanelDistance, glass);
+            m_Panel = WorldUi.Panel("PcVr Panel", transform, new Vector2(468f, 320f), M3Theme.k_PanelDistance, glass);
             WorldUi.PlaceInFront(m_Panel, m_Core.Head, M3Theme.k_PanelDistance, -10f);
 
             m_EndpointText = M3.Text("Endpoint", m_Panel, $"6DoF VR Headset  •  {m_PcIp}:{m_UdpPort}",
@@ -351,6 +373,11 @@ namespace CardboardXR.Demos.PcVr
                 m_UseFramedPacket ? "40B Framed" : "28B Raw", M3Button.Variant.Outlined,
                 new Vector2(138f, -76f), TogglePacketFormat, width: 128f);
             m_FormatButton.Selected = m_UseFramedPacket;
+
+            m_VideoButton = M3.Button("VideoToggle", m_Panel,
+                m_VideoEnabled ? "Video: On" : "Video: Off", M3Button.Variant.Outlined,
+                new Vector2(0f, -134f), ToggleVideo, width: 160f);
+            m_VideoButton.Selected = m_VideoEnabled;
         }
 
         void OpenIpKeyboard()
@@ -387,6 +414,22 @@ namespace CardboardXR.Demos.PcVr
             {
                 m_HandsButton.Text = m_Core.HandsEnabled ? "Hands: On" : "Hands: Off";
                 m_HandsButton.Selected = m_Core.HandsEnabled;
+            }
+        }
+
+        void ToggleVideo()
+        {
+            m_VideoEnabled = !m_VideoEnabled;
+            PlayerPrefs.SetInt(k_PrefVideo, m_VideoEnabled ? 1 : 0);
+            PlayerPrefs.Save();
+            if (m_VideoEnabled)
+                m_VideoReceiver?.Start(m_Core.Head, PcVrVideoReceiver.DefaultVideoPort, m_PcIp);
+            else
+                m_VideoReceiver?.Stop();
+            if (m_VideoButton != null)
+            {
+                m_VideoButton.Text = m_VideoEnabled ? "Video: On" : "Video: Off";
+                m_VideoButton.Selected = m_VideoEnabled;
             }
         }
 

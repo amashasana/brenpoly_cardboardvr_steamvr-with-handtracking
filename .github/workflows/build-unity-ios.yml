@@ -13,21 +13,13 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Add 8 GB swap to prevent OOM (exit 137)
-        run: |
-          sudo fallocate -l 8G /mnt/swapfile8g
-          sudo chmod 600 /mnt/swapfile8g
-          sudo mkswap /mnt/swapfile8g
-          sudo swapon /mnt/swapfile8g
-          free -h
-
       - name: Cache Unity Library
         uses: actions/cache@v4
         with:
           path: Library
-          key: Library-iOS-v2-${{ hashFiles('Packages/manifest.json', 'Packages/packages-lock.json') }}
+          key: Library-iOS-${{ hashFiles('Packages/manifest.json', 'Packages/packages-lock.json') }}
           restore-keys: |
-            Library-iOS-v2-
+            Library-iOS-
 
       - name: Export iOS Xcode project with Unity
         uses: game-ci/unity-builder@v4
@@ -41,7 +33,6 @@ jobs:
           buildsPath: Builds
           buildName: iOS
           buildMethod: ProjectBootstrap.StereoBuilder.BuildIos
-          customParameters: -nographics
 
       - name: Archive exported Xcode project (preserving symlinks)
         run: |
@@ -73,7 +64,7 @@ jobs:
 
       - name: Build unsigned Release .app
         run: |
-          xcodebuild -project Builds/iOS/Unity-iPhone.xcodeproj -scheme Unity-iPhone -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+          xcodebuild             -project Builds/iOS/Unity-iPhone.xcodeproj             -scheme Unity-iPhone             -configuration Release             -sdk iphoneos             -destination 'generic/platform=iOS'             -derivedDataPath build             CODE_SIGNING_ALLOWED=NO             CODE_SIGNING_REQUIRED=NO             CODE_SIGN_IDENTITY=""             build
 
       - name: Package unsigned .ipa
         run: |
