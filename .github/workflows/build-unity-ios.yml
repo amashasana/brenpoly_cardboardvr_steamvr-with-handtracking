@@ -23,14 +23,6 @@ jobs:
           sudo swapon /mnt/swapfile
           free -h
 
-      - name: Cache Unity Library
-        uses: actions/cache@v4
-        with:
-          path: Library
-          key: Library-iOS-v2-${{ hashFiles('Packages/manifest.json', 'Packages/packages-lock.json') }}
-          restore-keys: |
-            Library-iOS-v2-
-
       - name: Export iOS Xcode project with Unity
         uses: game-ci/unity-builder@v4
         env:
@@ -75,7 +67,17 @@ jobs:
 
       - name: Build unsigned Release .app
         run: |
-          xcodebuild             -project Builds/iOS/Unity-iPhone.xcodeproj             -scheme Unity-iPhone             -configuration Release             -sdk iphoneos             -destination 'generic/platform=iOS'             -derivedDataPath build             CODE_SIGNING_ALLOWED=NO             CODE_SIGNING_REQUIRED=NO             CODE_SIGN_IDENTITY=""             build
+          xcodebuild \
+            -project Builds/iOS/Unity-iPhone.xcodeproj \
+            -scheme Unity-iPhone \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_IDENTITY="" \
+            build
 
       - name: Package unsigned .ipa
         run: |
