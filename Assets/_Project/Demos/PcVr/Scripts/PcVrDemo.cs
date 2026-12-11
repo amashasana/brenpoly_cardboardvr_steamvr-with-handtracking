@@ -105,7 +105,7 @@ namespace CardboardXR.Demos.PcVr
             HandJointsView.SuppressAll = true;
             HandRayView.SuppressAll = true;
             if (m_Core.HandTracker != null)
-                m_Core.HandTracker.SuppressDepth = true;
+                m_Core.HandTracker.SuppressDepth = false;
             if (m_Core.HandRig != null)
             {
                 m_SavedHandRigEnabled = m_Core.HandRig.enabled;
@@ -382,21 +382,22 @@ namespace CardboardXR.Demos.PcVr
             m_Udp = null;
         }
 
-        void OnBeforeRender()
+       void OnBeforeRender()
         {
             if (!m_Connected || m_Paused || m_Core == null || m_Udp == null)
                 return;
 
-            var headPos = m_Core.Head.position;
-            var headRot = m_Core.Head.rotation;
+            var rawHeadPos = m_Core.Head.position;
+            var rawHeadRot = m_Core.Head.rotation;
+            var headPos = rawHeadPos;
+            var headRot = rawHeadRot;
             if (m_StabilizeHead)
-                m_HeadStabilizer.Filter(headPos, headRot, Time.unscaledTimeAsDouble, out headPos, out headRot);
+                m_HeadStabilizer.Filter(rawHeadPos, rawHeadRot, Time.unscaledTimeAsDouble, out headPos, out headRot);
 
             byte[] headPayload;
             if (m_UseFramedPacket)
             {
-                if (!PcVrProtocol.TrySerializeFramedPose(headPos, headRot, ++m_Sequence,
-                        m_FramedPacket))
+                if (!PcVrProtocol.TrySerializeFramedPose(headPos, headRot, ++m_Sequence, m_FramedPacket))
                 {
                     m_DroppedThisWindow++;
                     return;
@@ -419,21 +420,40 @@ namespace CardboardXR.Demos.PcVr
             var handActive = m_Core.HandsEnabled && tracker != null && tracker.IsTracking;
             if (handActive)
             {
+                bool prevIsRight = m_SmoothedIsRight;
+                bool hadHand = m_WasHandTracked;
+
                 m_SmoothedIsRight = SmoothHandedness(tracker.HandednessScore, ref m_HasSmoothedHand,
                     ref m_SmoothedRightChance, m_SmoothedIsRight);
-                Array.Copy(tracker.Joints, m_LastHandJoints, PcVrProtocol.HandJointCount);
+
+                // If handedness switched while already tracking, explicitly send untracked for the old hand
+                if (hadHand && prevIsRight != m_SmoothedIsRight)
+                {
+                    if (PcVrProtocol.TrySerializeHandPose(false, prevIsRight, 0f, 1f, null, ++m_HandSequence, m_HandPacket))
+                        SendPacket(m_HandPacket);
+                }
+
+                // Re-anchor joints from raw camera space into the exact stabilized head pose sent to SteamVR
+                var invRawHead = Quaternion.Inverse(rawHeadRot);
+                var rawJoints = tracker.Joints;
+                for (int i = 0; i < PcVrProtocol.HandJointCount; i++)
+                {
+                    Vector3 headLocal = invRawHead * (rawJoints[i] - rawHeadPos);
+                    m_LastHandJoints[i] = headPos + (headRot * headLocal);
+                }
+
                 m_LastPinchDist = tracker.PinchDistance;
                 m_LastPinchRatio = tracker.PinchRatio;
                 m_LastHandTrackedTime = Time.unscaledTime;
 
                 if (PcVrProtocol.TrySerializeHandPose(
-                        true,
-                        m_SmoothedIsRight,
-                        m_LastPinchDist,
-                        m_LastPinchRatio,
-                        m_LastHandJoints,
-                        ++m_HandSequence,
-                        m_HandPacket))
+                    true,
+                    m_SmoothedIsRight,
+                    m_LastPinchDist,
+                    m_LastPinchRatio,
+                    m_LastHandJoints,
+                    ++m_HandSequence,
+                    m_HandPacket))
                 {
                     SendPacket(m_HandPacket);
                 }
@@ -441,22 +461,21 @@ namespace CardboardXR.Demos.PcVr
             }
             else if (ShouldHoldHandGrace(m_WasHandTracked, m_Core.HandsEnabled, Time.unscaledTime - m_LastHandTrackedTime))
             {
-                // Hold last valid pose briefly to bridge thermal/edge-on frame skips
                 if (PcVrProtocol.TrySerializeHandPose(
-                        true,
-                        m_SmoothedIsRight,
-                        m_LastPinchDist,
-                        m_LastPinchRatio,
-                        m_LastHandJoints,
-                        ++m_HandSequence,
-                        m_HandPacket))
+                    true,
+                    m_SmoothedIsRight,
+                    m_LastPinchDist,
+                    m_LastPinchRatio,
+                    m_LastHandJoints,
+                    ++m_HandSequence,
+                    m_HandPacket))
                 {
                     SendPacket(m_HandPacket);
                 }
             }
             else if (m_WasHandTracked)
             {
-                if (PcVrProtocol.TrySerializeHandPose(false, true, 0f, 1f, null, ++m_HandSequence, m_HandPacket))
+                if (PcVrProtocol.TrySerializeHandPose(false, m_SmoothedIsRight, 0f, 1f, null, ++m_HandSequence, m_HandPacket))
                     SendPacket(m_HandPacket);
                 m_WasHandTracked = false;
                 m_HasSmoothedHand = false;
@@ -614,8 +633,8 @@ namespace CardboardXR.Demos.PcVr
                 rightChance = rawScore;
                 return rawScore >= 0.5f;
             }
-            rightChance = Mathf.Lerp(rightChance, rawScore, 0.25f);
-            if (currentIsRight ? rightChance < 0.40f : rightChance > 0.60f)
+            rightChance = Mathf.Lerp(rightChance, rawScore, 0.15f);
+            if (currentIsRight ? rightChance < 0.25f : rightChance > 0.75f)
                 return !currentIsRight;
             return currentIsRight;
         }

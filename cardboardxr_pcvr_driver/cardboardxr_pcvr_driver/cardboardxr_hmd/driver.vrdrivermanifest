@@ -1,9 +1,0 @@
-{
-    "alwaysActivate": true,
-    "name": "cardboardxr_hmd",
-    "directory": "",
-    "resourceOnly": false,
-    "hmd_presence": [
-        "*.*"
-    ]
-}
