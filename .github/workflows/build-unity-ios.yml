@@ -13,7 +13,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Add 8GB swap to prevent Unity 6 OOM (exit 137)
+      - name: Configure 8GB swap on /mnt and free root disk
         run: |
           sudo swapoff -a || true
           sudo rm -f /swapfile /mnt/swapfile
@@ -21,7 +21,16 @@ jobs:
           sudo chmod 600 /mnt/swapfile
           sudo mkswap /mnt/swapfile
           sudo swapon /mnt/swapfile
+          df -h
           free -h
+
+      - name: Cache Unity Library
+        uses: actions/cache@v4
+        with:
+          path: Library
+          key: Library-iOS-6000.6.8f1-${{ hashFiles('Packages/manifest.json', 'Packages/packages-lock.json') }}
+          restore-keys: |
+            Library-iOS-6000.6.8f1-
 
       - name: Export iOS Xcode project with Unity
         uses: game-ci/unity-builder@v4
@@ -32,17 +41,26 @@ jobs:
         with:
           targetPlatform: iOS
           unityVersion: 6000.6.8f1
-          buildsPath: Builds
-          buildName: iOS
           buildMethod: ProjectBootstrap.StereoBuilder.BuildIos
           allowDirtyBuild: true
 
-      - name: Archive exported Xcode project (preserving symlinks)
+      - name: Verify ARKit and inject Local Network permission
         run: |
           if [ ! -d "Builds/iOS/Unity-iPhone.xcodeproj" ]; then
             echo "::error::Unity export did not produce Builds/iOS/Unity-iPhone.xcodeproj"
             exit 1
           fi
+          count=$(grep -c libUnityARKit Builds/iOS/Unity-iPhone.xcodeproj/project.pbxproj || true)
+          test "$count" -gt 0 || { echo "::error::ARKit missing from Xcode project"; exit 1; }
+          python3 -c '
+          import plistlib
+          p = "Builds/iOS/Info.plist"
+          with open(p, "rb") as f:
+              data = plistlib.load(f)
+          data.setdefault("NSLocalNetworkUsageDescription", "CardboardXR streams 6DoF tracking and PCVR video over your local Wi-Fi network.")
+          with open(p, "wb") as f:
+              plistlib.dump(data, f)
+          '
           tar -cf xcode-ios-export.tar Builds/iOS
 
       - name: Upload Xcode project artifact
@@ -53,9 +71,9 @@ jobs:
           retention-days: 1
 
   xcode-build-ipa:
-    name: Build Unsigned iOS .ipa
+    name: Build Sideload-Ready iOS .ipa
     needs: unity-export-ios
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - name: Download exported Xcode project
         uses: actions/download-artifact@v4
@@ -65,24 +83,59 @@ jobs:
       - name: Extract Xcode project
         run: tar -xf xcode-ios-export.tar
 
-      - name: Build unsigned Release .app
+      - name: Build Release .xcarchive
         run: |
           xcodebuild \
             -project Builds/iOS/Unity-iPhone.xcodeproj \
             -scheme Unity-iPhone \
             -configuration Release \
             -sdk iphoneos \
-            -destination 'generic/platform=iOS' \
-            -derivedDataPath build \
+            -archivePath build/CardboardXR.xcarchive \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_IDENTITY="" \
-            build
+            archive
 
-      - name: Package unsigned .ipa
+      - name: Allocate CMS signature space and package .ipa
         run: |
+          APP_PATH=$(find build/CardboardXR.xcarchive/Products/Applications -maxdepth 1 -name "*.app" -type d | head -n 1)
+          test -n "$APP_PATH" || { echo "::error::Compiled .app not found"; exit 1; }
+          xattr -cr "$APP_PATH"
+          find "$APP_PATH" -name "_CodeSignature" -type d -exec rm -rf {} + 2>/dev/null || true
+          find "$APP_PATH" -name "embedded.mobileprovision" -type f -delete 2>/dev/null || true
+
+          KEYCHAIN_PATH="$RUNNER_TEMP/temp_sign.keychain-db"
+          KEYCHAIN_PASS="temp_sign_pass"
+          cat > "$RUNNER_TEMP/cert.cnf" << 'EOF'
+          [ req ]
+          distinguished_name = req_distinguished_name
+          x509_extensions = v3_codesign
+          prompt = no
+          [ req_distinguished_name ]
+          CN = CardboardXR Temp Signer
+          [ v3_codesign ]
+          basicConstraints = CA:FALSE
+          keyUsage = digitalSignature
+          extendedKeyUsage = codeSigning
+          EOF
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout "$RUNNER_TEMP/sign.key" -out "$RUNNER_TEMP/sign.crt" -days 1 -config "$RUNNER_TEMP/cert.cnf"
+          openssl pkcs12 -export -out "$RUNNER_TEMP/sign.p12" -inkey "$RUNNER_TEMP/sign.key" -in "$RUNNER_TEMP/sign.crt" -passout pass:"$KEYCHAIN_PASS"
+          security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security import "$RUNNER_TEMP/sign.p12" -k "$KEYCHAIN_PATH" -P "$KEYCHAIN_PASS" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security list-keychains -d user -s "$KEYCHAIN_PATH"
+
+          if [ -d "$APP_PATH/Frameworks" ]; then
+            find "$APP_PATH/Frameworks" -maxdepth 1 \( -name "*.framework" -o -name "*.dylib" \) | while read -r fw; do
+              codesign --force --sign "CardboardXR Temp Signer" --keychain "$KEYCHAIN_PATH" "$fw"
+            done
+          fi
+          codesign --force --sign "CardboardXR Temp Signer" --keychain "$KEYCHAIN_PATH" "$APP_PATH"
+
           mkdir -p Payload
-          cp -R build/Build/Products/Release-iphoneos/*.app Payload/
+          cp -R "$APP_PATH" Payload/
           zip -qry CardboardXR-iOS-unsigned.ipa Payload
 
       - name: Upload CardboardXR iOS IPA
