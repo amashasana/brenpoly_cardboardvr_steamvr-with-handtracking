@@ -44,6 +44,17 @@ jobs:
           buildMethod: ProjectBootstrap.StereoBuilder.BuildIos
           allowDirtyBuild: true
 
+      - name: Patch Info.plist
+        run: |
+          if [ ! -d "Builds/iOS/Unity-iPhone.xcodeproj" ]; then
+            echo "Xcode project missing"
+            exit 1
+          fi
+          chmod -R u+w Builds/iOS || sudo chmod -R a+rw Builds/iOS
+          python3 -c '
+          # ... your existing Info.plist python snippet ...
+          '
+
       - name: Verify ARKit and inject Local Network permission
         run: |
           if [ ! -d "Builds/iOS/Unity-iPhone.xcodeproj" ]; then
