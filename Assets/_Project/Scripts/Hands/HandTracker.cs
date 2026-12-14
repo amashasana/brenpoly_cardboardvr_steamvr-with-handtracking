@@ -42,9 +42,12 @@ namespace CardboardXR.Hands
         static readonly (string name, int index) k_PresenceOutput = ("Identity_1", 1);
         static readonly (string name, int index) k_HandednessOutput = ("Identity_2", 2);
         static readonly (string name, int index) k_MetricOutput = ("Identity_3", 3);
-        const int k_PoseHistory = 30;
+        const int k_PoseHistory = 180;
         // An image and a pose belong together if their timestamps are this close.
-        const long k_PoseMatchNs = 1_000_000;
+        const long k_PoseMatchNs = 4_000_000;
+        // Schmitt-trigger hysteresis + grace frames stop single-frame presence dips from strobing hands.
+        const float k_KeepHandPresence = 0.32f;
+        const int k_MaxMissedPresenceFrames = 5;
         const float k_StatusSeconds = 5f;
         // A fit closer than this, in meters, is wrong: the hand would fill the image.
         const float k_MinHandDistance = 0.05f;
@@ -104,6 +107,8 @@ namespace CardboardXR.Hands
         [Tooltip("Environment depth, measured at the palm to learn the hand's real size. Only turned on " +
                  "where the depth comes from a sensor.")]
         [SerializeField] AROcclusionManager m_Occlusion;
+        [Tooltip("Optional startup/settings selector switching hand input between 1x + LiDAR and 0.5x Ultra Wide.")]
+        [SerializeField] HandCameraModeSelector m_CameraModeSelector;
         [Tooltip("Optional: tracking pauses while it scans for surfaces.")]
         [SerializeField] RoomBoundary m_Room;
         [SerializeField] ModelAsset m_Detector;
@@ -197,6 +202,10 @@ namespace CardboardXR.Hands
         HandRegion? m_Region;
         bool m_Running;
         bool m_LoopActive;
+        int m_LoopGeneration;
+        int m_MissedPresenceFrames;
+        byte[] m_UltraWideBgra;
+        long m_LastUltraWideSeq;
         bool m_WasPaused;
         // When the palm detector may next look for a hand, and the landmarker next run.
         float m_NextSearch;
@@ -339,13 +348,14 @@ namespace CardboardXR.Hands
             // offers it through the same API, but a Pixel 9 Pro has no depth sensor, so its depth is
             // inferred from motion, which assumes a still scene and can't follow a moving hand, and
             // costs heat the hand models already strain.
-            m_UseDepth = m_Occlusion != null && Application.platform == RuntimePlatform.IPhonePlayer;
-            if (m_UseDepth)
-                m_Occlusion.enabled = true;
+            m_UseDepth = !m_SuppressDepth && m_Occlusion != null && Application.platform == RuntimePlatform.IPhonePlayer;
+            if (m_Occlusion != null)
+                m_Occlusion.enabled = m_UseDepth;
+            m_MissedPresenceFrames = 0;
             m_StatusStart = Time.unscaledTime;
             m_Running = true;
-            if (!m_LoopActive)
-                RunLoop();
+            m_LoopGeneration++;
+            RunLoop(m_LoopGeneration);
         }
 
         void OnDisable()
@@ -506,9 +516,10 @@ namespace CardboardXR.Hands
             (estimate < 0.2f ? m_NearDepthRatios : m_FarDepthRatios).Add(joints / estimate);
             if (!fitsForCalibration || measured < k_MinCalibrationDepth || measured > k_MaxCalibrationDepth)
                 return;
+            var ratio = joints / Mathf.Max(0.05f, estimate);
             var target = HandGeometry.PalmSizeForDepth(m_PalmSize, estimate, joints);
-            // A measurement implying a palm no adult has was of something else.
-            if (target < k_MinPalmSize || target > k_MaxPalmSize)
+            // Ignore sudden background wall/desk hits and implausible palm sizes.
+            if (ratio < 0.72f || ratio > 1.38f || target < k_MinPalmSize || target > k_MaxPalmSize)
             {
                 m_ImplausibleDepths++;
                 return;
@@ -595,13 +606,17 @@ namespace CardboardXR.Hands
             return true;
         }
 
-        async void RunLoop()
+        async void RunLoop(int generation)
         {
+            while (m_LoopActive && generation == m_LoopGeneration && m_Running)
+                await Awaitable.NextFrameAsync();
+            if (!m_Running || generation != m_LoopGeneration)
+                return;
             m_LoopActive = true;
             try
             {
                 Setup();
-                while (m_Running)
+                while (m_Running && generation == m_LoopGeneration)
                 {
                     if (!await TrackImage())
                         await Awaitable.NextFrameAsync();
@@ -741,11 +756,20 @@ namespace CardboardXR.Hands
                 presence = PalmDecoder.Sigmoid(presence);
             m_PresenceSum += presence;
             m_Handedness = handedness;
-            if (presence < m_MinHandPresence)
+            var requiredPresence = IsTracking ? k_KeepHandPresence : m_MinHandPresence;
+            if (presence < requiredPresence)
             {
+                m_MissedPresenceFrames++;
+                if (IsTracking && m_MissedPresenceFrames <= k_MaxMissedPresenceFrames)
+                {
+                    m_Region = region;
+                    return true;
+                }
+                m_MissedPresenceFrames = 0;
                 Lose();
                 return true;
             }
+            m_MissedPresenceFrames = 0;
 
             for (var i = 0; i < HandGeometry.JointCount; i++)
             {
@@ -879,9 +903,66 @@ namespace CardboardXR.Hands
         }
 
         // Converts the newest camera image to RGBA, scaled down, with its intrinsics to match.
+        bool TryTakeUltraWideImage(out long timestampNs)
+        {
+            timestampNs = 0;
+            if (m_CameraModeSelector == null ||
+                m_CameraModeSelector.ActiveMode != HandCameraMode.UltraWide05xNoLiDAR)
+                return false;
+
+            const int kMaxUwBytes = 1920 * 1440 * 4;
+            if (m_UltraWideBgra == null || m_UltraWideBgra.Length < kMaxUwBytes)
+                m_UltraWideBgra = new byte[kMaxUwBytes];
+
+            if (!m_CameraModeSelector.TryCopyLatestUltraWideFrame(
+                    m_UltraWideBgra, out var uwW, out var uwH,
+                    out var fx, out var fy, out var cx, out var cy, out var ptsNs, out var seq))
+                return false;
+            if (uwW <= 0 || uwH <= 0 || (long)seq == m_LastUltraWideSeq)
+                return false;
+            m_LastUltraWideSeq = (long)seq;
+
+            var divisor = Mathf.Max(1, Mathf.CeilToInt(uwW / (float)m_MaxImageWidth));
+            var outW = Mathf.Max(1, uwW / divisor);
+            var outH = Mathf.Max(1, uwH / divisor);
+            var length = outW * outH * 4;
+            if (!m_Image.IsCreated || m_Image.Length != length)
+            {
+                if (m_Image.IsCreated)
+                    m_Image.Dispose();
+                m_Image = new NativeArray<byte>(length, Allocator.Persistent);
+            }
+            for (var y = 0; y < outH; y++)
+            {
+                var srcRow = (y * divisor) * uwW * 4;
+                var dstRow = y * outW * 4;
+                for (var x = 0; x < outW; x++)
+                {
+                    var s = srcRow + (x * divisor) * 4;
+                    var d = dstRow + x * 4;
+                    // BGRA -> RGBA channel swap
+                    m_Image[d + 0] = m_UltraWideBgra[s + 2];
+                    m_Image[d + 1] = m_UltraWideBgra[s + 1];
+                    m_Image[d + 2] = m_UltraWideBgra[s + 0];
+                    m_Image[d + 3] = 255;
+                }
+            }
+            m_ImageWidth = outW;
+            m_ImageHeight = outH;
+            var sx = (float)outW / uwW;
+            var sy = (float)outH / uwH;
+            m_FocalLength = new Vector2((fx > 1f ? fx : uwW * 0.44f) * sx, (fy > 1f ? fy : uwW * 0.44f) * sy);
+            m_PrincipalPoint = new Vector2((cx > 1f ? cx : uwW * 0.5f) * sx, (cy > 1f ? cy : uwH * 0.5f) * sy);
+            timestampNs = ptsNs > 0 ? ptsNs : (m_Poses.Count > 0 ? m_Poses[^1].timestampNs : CameraClock.SystemNowNs());
+            return true;
+        }
+
         bool TryTakeImage(out long timestampNs)
         {
             timestampNs = 0;
+            if (m_CameraModeSelector != null &&
+                m_CameraModeSelector.ActiveMode == HandCameraMode.UltraWide05xNoLiDAR)
+                return TryTakeUltraWideImage(out timestampNs);
             if (!m_CameraManager.TryAcquireLatestCpuImage(out var image))
                 return false;
 
@@ -962,6 +1043,12 @@ namespace CardboardXR.Hands
                     return true;
                 }
             }
+            if (m_Poses.Count > 0 && Math.Abs(m_Poses[^1].timestampNs - timestampNs) <= 150_000_000L)
+            {
+                pose = m_Poses[^1];
+                m_InterpolatedPoses++;
+                return true;
+            }
             pose = default;
             return false;
         }
@@ -996,6 +1083,7 @@ namespace CardboardXR.Hands
             foreach (var filter in m_JointFilters)
                 filter.Reset();
             m_DepthFilter.Reset();
+            m_MissedPresenceFrames = 0;
             m_HandSpeed = Vector3.zero;
             m_HasGoodShape = false;
         }

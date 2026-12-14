@@ -9,7 +9,7 @@ SETTINGS = BASE / "cardboardxr_pcvr_driver/cardboardxr_hmd/resources/settings/de
 PROTO = BASE / "cardboardxr_pcvr_driver/src/CardboardXrVideoProtocol.h"
 DRV_CPP = BASE / "cardboardxr_pcvr_driver/src/driver_cardboardxr_hmd.cpp"
 DECODER = BASE / "CardboardXR-main/Assets/Plugins/iOS/PcVrVideoDecoder.mm"
-DEMO = BASE / "CardboardXR-main/Assets/Scripts/PcVr/PcVrDemo.cs"
+DEMO = BASE / "CardboardXR-main/Assets/_Project/Demos/PcVr/Scripts/PcVrDemo.cs"
 YML1 = BASE / "CardboardXR-main/.github/workflows/build-unity-ios.yml"
 YML2 = BASE / "CardboardXR-main/.github/workflows/ios-ipa.yml"
 
