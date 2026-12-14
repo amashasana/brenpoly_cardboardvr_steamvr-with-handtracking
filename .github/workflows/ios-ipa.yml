@@ -88,7 +88,7 @@ jobs:
 
           # Create a temporary keychain and self-signed code-signing certificate so Mach-O __LINKEDIT allocates CMS space
           KEYCHAIN_PATH="$RUNNER_TEMP/temp_sign.keychain-db"
-          KEYCHAIN_PASS="temp_sign_pass"
+          KEYCHAIN_PASS="$(openssl rand -base64 24)"
 
           cat > "$RUNNER_TEMP/cert.cnf" << 'EOF'
           [ req ]

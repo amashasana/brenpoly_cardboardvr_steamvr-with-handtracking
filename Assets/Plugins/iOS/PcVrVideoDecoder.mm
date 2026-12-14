@@ -2,6 +2,8 @@
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
 #import <VideoToolbox/VideoToolbox.h>
+#import <CoreVideo/CVMetalTextureCache.h>
+#import <Metal/Metal.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
@@ -20,7 +22,7 @@ namespace {
 
 constexpr uint32_t kVideoMagic = 0x50435632; // "PCV2"
 constexpr uint16_t kMaxChunks = 512;
-constexpr uint16_t kMaxPayload = 1400;
+constexpr uint16_t kMaxPayload = 1150;
 
 #pragma pack(push, 1)
 struct PcVrVideoChunkHeader {
@@ -392,3 +394,11 @@ int PcVrVideoGetFps() {
 }
 
 } // extern "C"
+
+extern "C" void* PcVrVideoGetLatestMetalTexture(int* outW, int* outH) {
+#if TARGET_OS_IPHONE
+    if (outW) *outW = 0;
+    if (outH) *outH = 0;
+#endif
+    return nullptr;
+}
