@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using CardboardXR.Stereo;
@@ -21,7 +21,7 @@ namespace CardboardXR.Hands
     // are moved on by the palm's speed for the time since their image (see PredictJoints), which makes up
     // for most of the camera's and the models' delay and keeps them moving between results. It runs
     // before HandSubsystemFeed and HandInteractorRig, which use them, and XRI's interaction manager
-    // (âˆ’105), which uses the rig's poses. To keep the phone cool, the models don't run on every
+    // (−105), which uses the rig's poses. To keep the phone cool, the models don't run on every
     // image: while no hand is tracked the palm detector runs at most every m_SearchInterval, since
     // most of the time there's no hand to find. While one is, m_TrackInterval can hold the landmarker
     // back too, with prediction filling in between; by default it runs on every image, since at 10 a
@@ -699,7 +699,7 @@ namespace CardboardXR.Hands
                 // Once the first output is back the rest are ready.
                 using (var scores = await (m_DetectorWorker.PeekOutput(m_ScoresIndex) as Tensor<float>).ReadbackAndCloneAsync())
                     CopyTo(scores, m_Scores);
-                using (var boxes = (m_DetectorWorker.PeekOutput(m_BoxesIndex) as Tensor<float>).ReadbackAndClone())
+                using (var boxes = await (m_DetectorWorker.PeekOutput(m_BoxesIndex) as Tensor<float>).ReadbackAndCloneAsync())
                     CopyTo(boxes, m_Boxes);
                 m_DetectMs += stopwatch.Elapsed.TotalMilliseconds;
                 m_Detections++;
@@ -726,11 +726,11 @@ namespace CardboardXR.Hands
             using (var landmarks = await (m_LandmarkerWorker.PeekOutput(m_LandmarksIndex) as Tensor<float>).ReadbackAndCloneAsync())
                 CopyTo(landmarks, m_LandmarkValues);
             float presence, handedness;
-            using (var output = (m_LandmarkerWorker.PeekOutput(m_PresenceIndex) as Tensor<float>).ReadbackAndClone())
+            using (var output = await (m_LandmarkerWorker.PeekOutput(m_PresenceIndex) as Tensor<float>).ReadbackAndCloneAsync())
                 presence = output[0];
-            using (var output = (m_LandmarkerWorker.PeekOutput(m_HandednessIndex) as Tensor<float>).ReadbackAndClone())
+            using (var output = await (m_LandmarkerWorker.PeekOutput(m_HandednessIndex) as Tensor<float>).ReadbackAndCloneAsync())
                 handedness = output[0];
-            using (var metric = (m_LandmarkerWorker.PeekOutput(m_MetricIndex) as Tensor<float>).ReadbackAndClone())
+            using (var metric = await (m_LandmarkerWorker.PeekOutput(m_MetricIndex) as Tensor<float>).ReadbackAndCloneAsync())
                 CopyTo(metric, m_MetricValues);
             m_LandmarkMs += stopwatch.Elapsed.TotalMilliseconds;
             if (!m_Running)

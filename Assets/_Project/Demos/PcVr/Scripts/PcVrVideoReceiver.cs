@@ -13,7 +13,7 @@ namespace CardboardXR.Demos.PcVr
         public const int DefaultVideoPort = 9945;
         public const uint VideoMagic = 0x50435632; // "PCV2"
         public const int VideoHeaderBytes = 16;
-        public const int MaxChunkPayload = 1400;
+        public const int MaxChunkPayload = 1150;
         public const int MaxChunksPerFrame = 512;
 
 #if UNITY_IOS && !UNITY_EDITOR
@@ -33,7 +33,14 @@ namespace CardboardXR.Demos.PcVr
         static int PcVrVideoGetFps() => 0;
 #endif
 
-        byte[] m_Buffer = new byte[1920 * 960 * 4];
+        byte[] m_Buffer = new byte[1280 * 640 * 4];
+        IntPtr m_LastExternalMetalTex = IntPtr.Zero;
+#if UNITY_IOS && !UNITY_EDITOR
+        [DllImport("__Internal")] static extern IntPtr PcVrVideoGetLatestMetalTexture(out int w, out int h);
+#else
+        static IntPtr PcVrVideoGetLatestMetalTexture(out int w, out int h) { w = 0; h = 0; return IntPtr.Zero; }
+#endif
+        public IntPtr ActiveExternalMetalTexture => m_LastExternalMetalTex;
         Texture2D m_Texture;
         GameObject m_LeftQuad;
         GameObject m_RightQuad;
