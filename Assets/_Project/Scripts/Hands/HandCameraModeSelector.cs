@@ -52,6 +52,7 @@ namespace CardboardXR.Hands
             byte[] dst, int dstCapacityBytes,
             out int outWidth, out int outHeight,
             out float outFx, out float outFy, out float outCx, out float outCy,
+            out long outPtsNs,
             out ulong outSeq)
         {
             outWidth = 0; outHeight = 0; outFx = 0f; outFy = 0f; outCx = 0f; outCy = 0f; outPtsNs = 0; outSeq = 0;
