@@ -13,19 +13,15 @@ namespace CardboardXR.Hands
     }
 
     /// <summary>
-    /// Startup choice (styled alongside the room-scan notice) and persisted settings switch
-    /// between 1x Wide + LiDAR depth and 0.5x Ultra Wide (AVCaptureMultiCamSession, no LiDAR)
-    /// while keeping ARKit 1x world tracking intact for 6DoF head pose.
+    /// Manages switching hand-tracking input between 1x Wide + LiDAR depth and 0.5x Ultra Wide
+    /// (AVCaptureMultiCamSession, no LiDAR) while keeping ARKit 1x world tracking intact for 6DoF head pose.
+    /// Persisted via JSON inside Settings (no PlayerPrefs).
     /// </summary>
     public sealed class HandCameraModeSelector : MonoBehaviour
     {
-        const string k_PrefKey = "CardboardXR.HandCameraMode";
-
         [SerializeField] HandTracker m_HandTracker;
         [SerializeField] AROcclusionManager m_OcclusionManager;
-        [SerializeField] bool m_PromptOnEveryLaunch = true;
 
-        bool m_PromptVisible;
         HandCameraMode m_ActiveMode = HandCameraMode.Wide1xWithLiDAR;
         bool m_UltraWideSupported;
 
@@ -60,15 +56,23 @@ namespace CardboardXR.Hands
         }
 #endif
 
+        public void BindDependencies(HandTracker tracker, AROcclusionManager occlusion)
+        {
+            if (tracker != null) m_HandTracker = tracker;
+            if (occlusion != null) m_OcclusionManager = occlusion;
+        }
+
         void Awake()
         {
             m_UltraWideSupported = CardboardXR_UltraWideSupported() != 0;
-            int saved = PlayerPrefs.GetInt(k_PrefKey, (int)HandCameraMode.Wide1xWithLiDAR);
-            m_ActiveMode = (saved == (int)HandCameraMode.UltraWide05xNoLiDAR && m_UltraWideSupported)
+            if (m_HandTracker == null)
+                m_HandTracker = FindFirstObjectByType<HandTracker>();
+            if (m_OcclusionManager == null)
+                m_OcclusionManager = FindFirstObjectByType<AROcclusionManager>();
+            var saved = (HandCameraMode)Settings.Current.cameraMode;
+            ApplyMode(saved == HandCameraMode.UltraWide05xNoLiDAR && m_UltraWideSupported
                 ? HandCameraMode.UltraWide05xNoLiDAR
-                : HandCameraMode.Wide1xWithLiDAR;
-            m_PromptVisible = m_PromptOnEveryLaunch || !PlayerPrefs.HasKey(k_PrefKey);
-            ApplyMode(m_ActiveMode, persist: false);
+                : HandCameraMode.Wide1xWithLiDAR, persist: false);
         }
 
         void OnDestroy()
@@ -76,17 +80,16 @@ namespace CardboardXR.Hands
             CardboardXR_UltraWideStop();
         }
 
-        public void SetMode(HandCameraMode mode)
+        public HandCameraMode SetMode(HandCameraMode mode)
         {
             if (mode == HandCameraMode.UltraWide05xNoLiDAR && !m_UltraWideSupported)
                 mode = HandCameraMode.Wide1xWithLiDAR;
-            ApplyMode(mode, persist: true);
-            m_PromptVisible = false;
+            return ApplyMode(mode, persist: true);
         }
 
-        public void ToggleMode()
+        public HandCameraMode ToggleMode()
         {
-            SetMode(m_ActiveMode == HandCameraMode.Wide1xWithLiDAR
+            return SetMode(m_ActiveMode == HandCameraMode.Wide1xWithLiDAR
                 ? HandCameraMode.UltraWide05xNoLiDAR
                 : HandCameraMode.Wide1xWithLiDAR);
         }
@@ -107,7 +110,7 @@ namespace CardboardXR.Hands
                 dst, dst.Length, out width, out height, out fx, out fy, out cx, out cy, out ptsNs, out seq) > 0;
         }
 
-        void ApplyMode(HandCameraMode mode, bool persist)
+        HandCameraMode ApplyMode(HandCameraMode mode, bool persist)
         {
             bool useUltraWide = (mode == HandCameraMode.UltraWide05xNoLiDAR) && m_UltraWideSupported;
             if (useUltraWide)
@@ -122,11 +125,12 @@ namespace CardboardXR.Hands
             {
                 CardboardXR_UltraWideStop();
             }
+
             m_ActiveMode = mode;
             if (persist)
             {
-                PlayerPrefs.SetInt(k_PrefKey, (int)mode);
-                PlayerPrefs.Save();
+                Settings.Current.cameraMode = (int)mode;
+                Settings.Save();
             }
 
             if (m_OcclusionManager != null)
@@ -141,36 +145,7 @@ namespace CardboardXR.Hands
                 m_HandTracker.SuppressDepth = useUltraWide;
 
             ModeChanged?.Invoke(m_ActiveMode);
-        }
-
-        void OnGUI()
-        {
-            if (!m_PromptVisible) return;
-
-            float w = Mathf.Min(Screen.width * 0.86f, 520f);
-            float h = 220f;
-            Rect safe = Screen.safeArea;
-            Rect card = new Rect(safe.x + (safe.width - w) * 0.5f, safe.y + (safe.height - h) * 0.5f, w, h);
-            GUI.Box(card, "Hand Tracking Camera");
-
-            GUI.Label(new Rect(card.x + 18f, card.y + 34f, card.width - 36f, 52f),
-                "Choose camera lens for hand tracking (head tracking always uses 1x ARKit):");
-
-            if (GUI.Button(new Rect(card.x + 18f, card.y + 96f, card.width - 36f, 44f),
-                "1x Wide + LiDAR (Best depth & lowest heat)"))
-            {
-                SetMode(HandCameraMode.Wide1xWithLiDAR);
-            }
-
-            GUI.enabled = m_UltraWideSupported;
-            string uwLabel = m_UltraWideSupported
-                ? "0.5x Ultra Wide — No LiDAR (Wider hand reach)"
-                : "0.5x Ultra Wide (Unavailable on this device)";
-            if (GUI.Button(new Rect(card.x + 18f, card.y + 150f, card.width - 36f, 44f), uwLabel))
-            {
-                SetMode(HandCameraMode.UltraWide05xNoLiDAR);
-            }
-            GUI.enabled = true;
+            return m_ActiveMode;
         }
     }
 }
