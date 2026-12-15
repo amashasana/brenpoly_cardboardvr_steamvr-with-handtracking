@@ -363,6 +363,7 @@ namespace CardboardXR.Demos.PcVr
             {
                 var allButtons = FindObjectsByType<M3Button>(FindObjectsInactive.Include, FindObjectsSortMode.None);
                 M3Button template = null;
+                float bestArea = -1f;
                 foreach (var btn in allButtons)
                 {
                     if (btn == null)
@@ -373,11 +374,16 @@ namespace CardboardXR.Demos.PcVr
                         m_Installed = true;
                         return;
                     }
-                    if (label.IndexOf("6DoF", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                        label.IndexOf("AirPaint", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                        label.IndexOf("3D Viewer", StringComparison.OrdinalIgnoreCase) >= 0)
+                    // Target the 6DoF VR Headset app tile specifically (largest matching tile, never a bar chip).
+                    if (label.IndexOf("6DoF", StringComparison.OrdinalIgnoreCase) >= 0)
                     {
-                        template = btn;
+                        var rt = btn.transform as RectTransform;
+                        float area = rt != null ? Mathf.Abs(rt.rect.width * rt.rect.height) : 1f;
+                        if (area > bestArea)
+                        {
+                            bestArea = area;
+                            template = btn;
+                        }
                     }
                 }
                 if (template == null || template.transform.parent == null)
@@ -385,8 +391,8 @@ namespace CardboardXR.Demos.PcVr
 
                 var parent = template.transform.parent;
                 var cloneObj = Instantiate(template.gameObject, parent);
-                cloneObj.name = "SettingsTab";
-                cloneObj.transform.SetAsLastSibling();
+                cloneObj.name = "SettingsAppTile";
+                cloneObj.transform.SetSiblingIndex(template.transform.GetSiblingIndex() + 1);
 
                 var cloneRt = cloneObj.transform as RectTransform;
                 var tplRt = template.transform as RectTransform;

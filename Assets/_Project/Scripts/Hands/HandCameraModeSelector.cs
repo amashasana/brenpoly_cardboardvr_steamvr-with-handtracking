@@ -21,6 +21,7 @@ namespace CardboardXR.Hands
     {
         [SerializeField] HandTracker m_HandTracker;
         [SerializeField] AROcclusionManager m_OcclusionManager;
+        [SerializeField] ARSession m_ArSession;
 
         HandCameraMode m_ActiveMode = HandCameraMode.Wide1xWithLiDAR;
         bool m_UltraWideSupported;
@@ -131,11 +132,18 @@ namespace CardboardXR.Hands
 
         HandCameraMode ApplyMode(HandCameraMode mode, bool persist)
         {
+            if (m_ArSession == null)
+                m_ArSession = FindAnyObjectByType<ARSession>();
             bool useUltraWide = (mode == HandCameraMode.UltraWide05xNoLiDAR) && m_UltraWideSupported;
             if (useUltraWide)
             {
+                // Release ARSession's exclusive rear-camera lock before opening the 0.5x Ultra Wide sensor.
+                if (m_ArSession != null)
+                    m_ArSession.enabled = false;
                 if (CardboardXR_UltraWideStart() == 0)
                 {
+                    if (m_ArSession != null)
+                        m_ArSession.enabled = true;
                     useUltraWide = false;
                     mode = HandCameraMode.Wide1xWithLiDAR;
                 }
@@ -143,6 +151,8 @@ namespace CardboardXR.Hands
             else
             {
                 CardboardXR_UltraWideStop();
+                if (m_ArSession != null)
+                    m_ArSession.enabled = true;
             }
 
             m_ActiveMode = mode;

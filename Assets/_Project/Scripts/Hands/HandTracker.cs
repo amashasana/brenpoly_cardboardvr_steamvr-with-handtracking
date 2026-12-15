@@ -959,7 +959,7 @@ namespace CardboardXR.Hands
             var sy = (float)outH / uwH;
             m_FocalLength = new Vector2((fx > 1f ? fx : uwW * 0.44f) * sx, (fy > 1f ? fy : uwW * 0.44f) * sy);
             m_PrincipalPoint = new Vector2((cx > 1f ? cx : uwW * 0.5f) * sx, (cy > 1f ? cy : uwH * 0.5f) * sy);
-            timestampNs = ptsNs > 0 ? ptsNs : (m_Poses.Count > 0 ? m_Poses[^1].timestampNs : CameraClock.SystemNowNs());
+            timestampNs = m_Poses.Count > 0 ? m_Poses[^1].timestampNs : CameraClock.SystemNowNs();
             return true;
         }
 
@@ -1055,6 +1055,25 @@ namespace CardboardXR.Hands
             {
                 pose = m_Poses[^1];
                 m_InterpolatedPoses++;
+                return true;
+            }
+            if (m_CameraModeSelector != null &&
+                m_CameraModeSelector.ActiveMode == HandCameraMode.UltraWide05xNoLiDAR)
+            {
+                if (m_Poses.Count > 0)
+                {
+                    pose = m_Poses[^1];
+                    pose.timestampNs = timestampNs;
+                    return true;
+                }
+                var cam = Camera.main;
+                var tr = cam != null ? cam.transform : transform;
+                pose = new ArPoseSource.Sample
+                {
+                    position = tr.position,
+                    rotation = tr.rotation,
+                    timestampNs = timestampNs,
+                };
                 return true;
             }
             pose = default;

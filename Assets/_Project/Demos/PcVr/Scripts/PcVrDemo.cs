@@ -581,7 +581,7 @@ namespace CardboardXR.Demos.PcVr
             }
             m_Keyboard = TouchScreenKeyboard.Open($"{m_PcIp}:{m_UdpPort}", TouchScreenKeyboardType.NumbersAndPunctuation,
                 autocorrection: false, multiline: false, secure: false, alert: false,
-                textPlaceholder: "192.168.1.100:9946");
+                textPlaceholder: "192.168.8.137:9946");
         }
 
         void TogglePause()

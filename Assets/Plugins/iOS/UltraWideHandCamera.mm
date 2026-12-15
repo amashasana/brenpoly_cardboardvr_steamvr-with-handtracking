@@ -1,6 +1,6 @@
-// Double-checked 0.5x Ultra Wide AVCaptureMultiCamSession bridge for iPhone Pro devices.
-// Enforces fmt.isMultiCamSupported, observes runtime errors/interruptions, reads simd matrix_float3x3
-// intrinsics (48 bytes), and preserves ARKit 1x world tracking for 6DoF head pose.
+// Dedicated 0.5x Ultra Wide AVCaptureSession bridge for iPhone Pro devices.
+// Runs while ARSession is paused so iOS never interrupts the rear camera capture graph,
+// reads 48-byte simd matrix_float3x3 intrinsics, and delivers 32BGRA frames for HandTracker.
 
 #import <AVFoundation/AVFoundation.h>
 #import <CoreMedia/CoreMedia.h>
@@ -19,7 +19,7 @@
 
 namespace {
 std::mutex gUwMutex;
-AVCaptureMultiCamSession* gUwSession = nil;
+AVCaptureSession* gUwSession = nil;
 dispatch_queue_t gUwQueue = nil;
 CardboardXRUWDelegate* gUwDelegate = nil;
 id gRuntimeErrObserver = nil;
@@ -84,7 +84,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
         }
         if (ptsNs > 0) gLatestPtsNs = ptsNs;
         ++gFrameSeq;
-        gStatus = "Active " + std::to_string(w) + "x" + std::to_string(h);
+        gStatus = "Active 0.5x " + std::to_string(w) + "x" + std::to_string(h);
     }
     CVPixelBufferUnlockBaseAddress(pb, kCVPixelBufferLock_ReadOnly);
 }
@@ -92,7 +92,6 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
 
 extern "C" int CardboardXR_UltraWideSupported()
 {
-    if (![AVCaptureMultiCamSession isMultiCamSupported]) return 0;
     AVCaptureDevice* dev = [AVCaptureDevice defaultDeviceWithDeviceType:AVCaptureDeviceTypeBuiltInUltraWideCamera
                                                               mediaType:AVMediaTypeVideo
                                                                position:AVCaptureDevicePositionBack];
@@ -101,7 +100,7 @@ extern "C" int CardboardXR_UltraWideSupported()
 
 extern "C" void CardboardXR_UltraWideStop()
 {
-    AVCaptureMultiCamSession* toStop = nil;
+    AVCaptureSession* toStop = nil;
     id errObs = nil;
     id intObs = nil;
     {
@@ -127,13 +126,6 @@ extern "C" void CardboardXR_UltraWideStop()
 
 extern "C" int CardboardXR_UltraWideStart()
 {
-    if (!CardboardXR_UltraWideSupported()) {
-        std::lock_guard<std::mutex> lock(gUwMutex);
-        gStatus = "MultiCam unsupported";
-        return 0;
-    }
-    CardboardXR_UltraWideStop();
-
     AVCaptureDevice* dev = [AVCaptureDevice defaultDeviceWithDeviceType:AVCaptureDeviceTypeBuiltInUltraWideCamera
                                                               mediaType:AVMediaTypeVideo
                                                                position:AVCaptureDevicePositionBack];
@@ -142,8 +134,8 @@ extern "C" int CardboardXR_UltraWideStart()
         gStatus = "No 0.5x sensor";
         return 0;
     }
+    CardboardXR_UltraWideStop();
 
-    // Select a multi-cam-compatible format (isMultiCamSupported == YES) between 640x480 and 1280x720.
     NSError* cfgErr = nil;
     if ([dev lockForConfiguration:&cfgErr] && cfgErr == nil) {
         AVCaptureDeviceFormat* chosen = nil;
@@ -151,9 +143,6 @@ extern "C" int CardboardXR_UltraWideStart()
         int bestPixels = INT_MAX;
         int fallbackPixels = INT_MAX;
         for (AVCaptureDeviceFormat* fmt in dev.formats) {
-            if (@available(iOS 13.0, *)) {
-                if (!fmt.isMultiCamSupported) continue;
-            }
             CMVideoDimensions dim = CMVideoFormatDescriptionGetDimensions(fmt.formatDescription);
             const int px = dim.width * dim.height;
             if (dim.width >= 640 && dim.height >= 480 && dim.width <= 1280 && dim.height <= 720 && px < bestPixels) {
@@ -177,15 +166,20 @@ extern "C" int CardboardXR_UltraWideStart()
         return 0;
     }
 
-    AVCaptureMultiCamSession* session = [[AVCaptureMultiCamSession alloc] init];
+    AVCaptureSession* session = [[AVCaptureSession alloc] init];
     [session beginConfiguration];
+    if ([session canSetSessionPreset:AVCaptureSessionPreset1280x720]) {
+        session.sessionPreset = AVCaptureSessionPreset1280x720;
+    } else if ([session canSetSessionPreset:AVCaptureSessionPreset640x480]) {
+        session.sessionPreset = AVCaptureSessionPreset640x480;
+    }
     if (![session canAddInput:input]) {
         [session commitConfiguration];
         std::lock_guard<std::mutex> lock(gUwMutex);
         gStatus = "Cannot add 0.5x input";
         return 0;
     }
-    [session addInputWithNoConnections:input];
+    [session addInput:input];
 
     AVCaptureVideoDataOutput* out = [[AVCaptureVideoDataOutput alloc] init];
     out.alwaysDiscardsLateVideoFrames = YES;
@@ -198,27 +192,14 @@ extern "C" int CardboardXR_UltraWideStart()
         gStatus = "Cannot add BGRA output";
         return 0;
     }
-    [session addOutputWithNoConnections:out];
+    [session addOutput:out];
 
-    NSArray<AVCaptureInputPort*>* ports = [input portsWithMediaType:AVMediaTypeVideo
-                                                   sourceDeviceType:AVCaptureDeviceTypeBuiltInUltraWideCamera
-                                                 sourceDevicePosition:AVCaptureDevicePositionBack];
-    if (ports.count == 0) {
-        [session commitConfiguration];
-        std::lock_guard<std::mutex> lock(gUwMutex);
-        gStatus = "No 0.5x video port";
-        return 0;
-    }
-    AVCaptureConnection* conn = [AVCaptureConnection connectionWithInputPorts:ports output:out];
-    if (![session canAddConnection:conn]) {
-        [session commitConfiguration];
-        std::lock_guard<std::mutex> lock(gUwMutex);
-        gStatus = "Cannot connect 0.5x port";
-        return 0;
-    }
-    [session addConnection:conn];
-    if (conn.isCameraIntrinsicMatrixDeliverySupported) {
+    AVCaptureConnection* conn = [out connectionWithMediaType:AVMediaTypeVideo];
+    if (conn != nil && conn.isCameraIntrinsicMatrixDeliverySupported) {
         conn.cameraIntrinsicMatrixDeliveryEnabled = YES;
+    }
+    if (conn != nil && conn.isVideoOrientationSupported) {
+        conn.videoOrientation = AVCaptureVideoOrientationLandscapeRight;
     }
     [session commitConfiguration];
 

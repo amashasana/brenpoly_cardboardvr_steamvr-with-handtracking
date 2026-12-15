@@ -13,7 +13,7 @@ namespace CardboardXR.Demos.PcVr
     public static class PcVrProtocol
     {
         public const int DefaultPort = 9946;
-        public const string DefaultIp = "192.168.1.100";
+        public const string DefaultIp = "192.168.8.137";
         public const int MinPort = 1024;
         public const int MaxPort = 65535;
 
