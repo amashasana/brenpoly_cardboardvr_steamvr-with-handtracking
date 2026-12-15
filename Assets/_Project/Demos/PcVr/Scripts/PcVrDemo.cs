@@ -157,7 +157,7 @@ namespace CardboardXR.Demos.PcVr
             if (m_Core != null)
             {
                 if (m_Core.HandTracker != null)
-                    m_Core.HandTracker.SuppressDepth = false;
+                    m_Core.HandTracker.SuppressDepth = SettingsStore.Current.cameraMode == (int)HandCameraMode.UltraWide05xNoLiDAR;
                 if (m_HasSavedHandRig && m_Core.HandRig != null)
                 {
                     m_Core.HandRig.enabled = m_SavedHandRigEnabled;
@@ -230,7 +230,7 @@ namespace CardboardXR.Demos.PcVr
             if (m_Core != null)
             {
                 if (m_Core.HandTracker != null)
-                    m_Core.HandTracker.SuppressDepth = false;
+                    m_Core.HandTracker.SuppressDepth = SettingsStore.Current.cameraMode == (int)HandCameraMode.UltraWide05xNoLiDAR;
                 if (m_HasSavedHandRig && m_Core.HandRig != null)
                 {
                     m_Core.HandRig.enabled = m_SavedHandRigEnabled;

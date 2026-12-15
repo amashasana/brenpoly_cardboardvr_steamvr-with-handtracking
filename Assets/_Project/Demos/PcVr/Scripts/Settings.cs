@@ -1,4 +1,6 @@
 using System;
+using System.Collections;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using CardboardXR.Hands;
 using CardboardXR.UI;
@@ -41,6 +43,7 @@ namespace CardboardXR.Demos.PcVr
         M3Button m_ViewButton;
         HandCameraModeSelector m_CameraSelector;
         float m_NextTelemetry;
+        float m_CopyToastUntil;
 
 #if UNITY_IOS && !UNITY_EDITOR
         [DllImport("__Internal")] static extern int CardboardXR_ThermalState();
@@ -245,6 +248,7 @@ namespace CardboardXR.Demos.PcVr
                 $"    \"distortionK2\": {d.distortionK2:F3}\n" +
                 "  }\n" +
                 "}";
+            m_CopyToastUntil = Time.unscaledTime + 3.0f;
             if (m_TelemetryText != null)
                 m_TelemetryText.text = "Copied default.vrsettings JSON";
         }
@@ -262,7 +266,7 @@ namespace CardboardXR.Demos.PcVr
 
         void RefreshTelemetryAndLabels()
         {
-            if (m_TelemetryText != null)
+            if (m_TelemetryText != null && Time.unscaledTime >= m_CopyToastUntil)
             {
                 string thermal = CardboardXR_ThermalState() switch
                 {
@@ -324,5 +328,229 @@ namespace CardboardXR.Demos.PcVr
         static string FormatIpdLabel() => $"IPD: {SettingsStore.Current.ipdMm:F0} mm";
 
         static string FormatViewLabel() => $"Zoom: {SettingsStore.Current.viewScale:F2}x";
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        static void InstallFloatingTabEntry()
+        {
+            Application.targetFrameRate = SettingsStore.Current.targetRefreshHz;
+            if (FindAnyObjectByType<SettingsTabInstaller>() != null)
+                return;
+            var host = new GameObject("CardboardXR_SettingsTabInstaller");
+            DontDestroyOnLoad(host);
+            if (FindAnyObjectByType<HandCameraModeSelector>() == null)
+                host.AddComponent<HandCameraModeSelector>();
+            host.AddComponent<SettingsTabInstaller>();
+        }
+
+        sealed class SettingsTabInstaller : MonoBehaviour
+        {
+            const BindingFlags kFlags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+            bool m_Installed;
+            Settings m_ActiveInstance;
+            CoreServices m_CachedCore;
+
+            IEnumerator Start()
+            {
+                for (int attempt = 0; attempt < 40 && !m_Installed; attempt++)
+                {
+                    TryInjectTab();
+                    if (!m_Installed)
+                        yield return new WaitForSecondsRealtime(0.25f);
+                }
+            }
+
+            void TryInjectTab()
+            {
+                var allButtons = FindObjectsByType<M3Button>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+                M3Button template = null;
+                foreach (var btn in allButtons)
+                {
+                    if (btn == null)
+                        continue;
+                    string label = btn.Text ?? string.Empty;
+                    if (string.Equals(label.Trim(), "Settings", StringComparison.OrdinalIgnoreCase))
+                    {
+                        m_Installed = true;
+                        return;
+                    }
+                    if (label.IndexOf("6DoF", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        label.IndexOf("AirPaint", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        label.IndexOf("3D Viewer", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        template = btn;
+                    }
+                }
+                if (template == null || template.transform.parent == null)
+                    return;
+
+                var parent = template.transform.parent;
+                var cloneObj = Instantiate(template.gameObject, parent);
+                cloneObj.name = "SettingsTab";
+                cloneObj.transform.SetAsLastSibling();
+
+                var cloneRt = cloneObj.transform as RectTransform;
+                var tplRt = template.transform as RectTransform;
+                if (cloneRt != null && tplRt != null && parent.GetComponent("LayoutGroup") == null)
+                {
+                    float maxX = tplRt.anchoredPosition.x;
+                    for (int i = 0; i < parent.childCount; i++)
+                    {
+                        var childRt = parent.GetChild(i) as RectTransform;
+                        if (childRt != null && childRt != cloneRt && childRt.anchoredPosition.x > maxX)
+                            maxX = childRt.anchoredPosition.x;
+                    }
+                    float step = Mathf.Max(tplRt.rect.width + 12f, 120f);
+                    cloneRt.anchoredPosition = new Vector2(maxX + step, tplRt.anchoredPosition.y);
+                }
+
+                var cloneBtn = cloneObj.GetComponent<M3Button>();
+                if (cloneBtn != null)
+                {
+                    cloneBtn.Text = "Settings";
+                    cloneBtn.Selected = false;
+                    foreach (var f in cloneBtn.GetType().GetFields(kFlags))
+                    {
+                        if (f.FieldType == typeof(Action))
+                        {
+                            f.SetValue(cloneBtn, (Action)ToggleSettingsPanel);
+                        }
+                        else if (f.FieldType.Name.IndexOf("UnityEvent", StringComparison.Ordinal) >= 0)
+                        {
+                            var fresh = Activator.CreateInstance(f.FieldType);
+                            if (fresh != null)
+                            {
+                                f.SetValue(cloneBtn, fresh);
+                                foreach (var m in f.FieldType.GetMethods(kFlags))
+                                {
+                                    var ps = m.GetParameters();
+                                    if (m.Name == "AddListener" && ps.Length == 1 && typeof(Delegate).IsAssignableFrom(ps[0].ParameterType))
+                                    {
+                                        var del = Delegate.CreateDelegate(ps[0].ParameterType, this, nameof(ToggleSettingsPanel), false);
+                                        if (del != null)
+                                        {
+                                            m.Invoke(fresh, new object[] { del });
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                foreach (var tmp in cloneObj.GetComponentsInChildren<TMP_Text>(true))
+                {
+                    if (!string.Equals(tmp.text.Trim(), "close", StringComparison.OrdinalIgnoreCase) &&
+                        tmp.text.Trim().Length > 2)
+                        tmp.text = "Settings";
+                }
+
+                // Rebind any UnityEvent onClick field on child components via reflection without requiring UnityEngine.UI import.
+                foreach (var comp in cloneObj.GetComponentsInChildren<Component>(true))
+                {
+                    if (comp == null)
+                        continue;
+                    var onClickProp = comp.GetType().GetProperty("onClick", kFlags);
+                    if (onClickProp != null && onClickProp.CanRead)
+                    {
+                        var ev = onClickProp.GetValue(comp, null);
+                        if (ev != null)
+                        {
+                            var evType = ev.GetType();
+                            evType.GetMethod("RemoveAllListeners", Type.EmptyTypes)?.Invoke(ev, null);
+                            if (onClickProp.CanWrite)
+                            {
+                                var fresh = Activator.CreateInstance(evType);
+                                if (fresh != null)
+                                {
+                                    ev = fresh;
+                                    onClickProp.SetValue(comp, ev, null);
+                                }
+                            }
+                            foreach (var m in evType.GetMethods(kFlags))
+                            {
+                                var ps = m.GetParameters();
+                                if (m.Name == "AddListener" && ps.Length == 1 && typeof(Delegate).IsAssignableFrom(ps[0].ParameterType))
+                                {
+                                    var del = Delegate.CreateDelegate(ps[0].ParameterType, this, nameof(ToggleSettingsPanel), false);
+                                    if (del != null)
+                                    {
+                                        m.Invoke(ev, new object[] { del });
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                m_Installed = true;
+            }
+
+            CoreServices ResolveCoreServices()
+            {
+                if (m_CachedCore != null)
+                    return m_CachedCore;
+                foreach (var mb in FindObjectsByType<MonoBehaviour>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+                {
+                    if (mb == null)
+                        continue;
+                    var t = mb.GetType();
+                    foreach (var f in t.GetFields(kFlags))
+                    {
+                        if (f.FieldType == typeof(CoreServices))
+                        {
+                            var val = f.GetValue(mb) as CoreServices;
+                            if (val != null)
+                            {
+                                m_CachedCore = val;
+                                return val;
+                            }
+                        }
+                    }
+                    foreach (var p in t.GetProperties(kFlags))
+                    {
+                        if (p.PropertyType == typeof(CoreServices) && p.CanRead && p.GetIndexParameters().Length == 0)
+                        {
+                            var val = p.GetValue(mb, null) as CoreServices;
+                            if (val != null)
+                            {
+                                m_CachedCore = val;
+                                return val;
+                            }
+                        }
+                    }
+                }
+                return null;
+            }
+
+            void ToggleSettingsPanel()
+            {
+                if (m_ActiveInstance != null && m_ActiveInstance.m_Panel != null)
+                {
+                    bool next = !m_ActiveInstance.m_Panel.gameObject.activeSelf;
+                    m_ActiveInstance.m_Panel.gameObject.SetActive(next);
+                    if (next)
+                    {
+                        if (m_ActiveInstance.m_Core != null && m_ActiveInstance.m_Core.Head != null)
+                            WorldUi.PlaceInFront(m_ActiveInstance.m_Panel, m_ActiveInstance.m_Core.Head, M3Theme.k_PanelDistance, -10f);
+                        m_ActiveInstance.RefreshTelemetryAndLabels();
+                    }
+                    return;
+                }
+
+                var core = ResolveCoreServices();
+                if (core == null)
+                    return;
+
+                if (m_ActiveInstance == null)
+                {
+                    var panelHost = new GameObject("Settings");
+                    DontDestroyOnLoad(panelHost);
+                    m_ActiveInstance = panelHost.AddComponent<Settings>();
+                }
+                m_ActiveInstance.OnDemoEnter(core);
+            }
+        }
     }
 }
