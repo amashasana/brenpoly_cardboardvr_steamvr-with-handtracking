@@ -39,8 +39,13 @@ jobs:
               "HandCameraModeSelector.cs": Path("Assets/_Project/Scripts/Hands/HandCameraModeSelector.cs"),
               "HandTracker.cs": Path("Assets/_Project/Scripts/Hands/HandTracker.cs"),
               "Settings.cs": Path("Assets/_Project/Demos/PcVr/Scripts/Settings.cs"),
+              "PcVrDemo.cs": Path("Assets/_Project/Demos/PcVr/Scripts/PcVrDemo.cs"),
+              "PcVrProtocol.cs": Path("Assets/_Project/Demos/PcVr/Scripts/PcVrProtocol.cs"),
+              "PcVrVideoReceiver.cs": Path("Assets/_Project/Demos/PcVr/Scripts/PcVrVideoReceiver.cs"),
               "UltraWideHandCamera.mm": Path("Assets/Plugins/iOS/UltraWideHandCamera.mm"),
               "CardboardXRDeviceState.mm": Path("Assets/Plugins/iOS/CardboardXRDeviceState.mm"),
+              "PcVrVideoDecoder.mm": Path("Assets/Plugins/iOS/PcVrVideoDecoder.mm"),
+              "LocalVideoPicker.mm": Path("Assets/Plugins/iOS/LocalVideoPicker.mm"),
           }
           assets = Path("Assets")
           if assets.is_dir():
@@ -49,8 +54,7 @@ jobs:
                       if found.resolve() != keep.resolve():
                           print(f"Removing duplicate: {found}")
                           found.unlink(missing_ok=True)
-                          meta = found.with_name(found.name + ".meta")
-                          meta.unlink(missing_ok=True)
+                          found.with_name(found.name + ".meta").unlink(missing_ok=True)
           PY
 
       - uses: game-ci/unity-builder@4423ee75828dff56037d1d1cfdac6b68e3a6ba00 # v4

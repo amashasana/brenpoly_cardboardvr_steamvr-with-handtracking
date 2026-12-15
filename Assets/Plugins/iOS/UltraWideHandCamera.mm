@@ -8,10 +8,11 @@
 #import <Foundation/Foundation.h>
 #import <simd/simd.h>
 #include <algorithm>
-#import <cstring>
-#import <mutex>
-#import <string>
-#import <vector>
+#include <climits>
+#include <cstring>
+#include <mutex>
+#include <string>
+#include <vector>
 
 @interface CardboardXRUWDelegate : NSObject <AVCaptureVideoDataOutputSampleBufferDelegate>
 @end
@@ -109,6 +110,7 @@ extern "C" void CardboardXR_UltraWideStop()
         errObs = gRuntimeErrObserver;
         intObs = gInterruptObserver;
         gUwSession = nil;
+        gUwQueue = nil;
         gUwDelegate = nil;
         gRuntimeErrObserver = nil;
         gInterruptObserver = nil;

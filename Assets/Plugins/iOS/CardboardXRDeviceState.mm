@@ -5,7 +5,7 @@
 #import <Metal/Metal.h>
 #import <UIKit/UIKit.h>
 #import <mach/mach.h>
-#import <mutex>
+#include <mutex>
 
 namespace {
 std::mutex gTelemetryMu;

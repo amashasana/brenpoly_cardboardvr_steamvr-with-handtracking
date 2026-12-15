@@ -1,11 +1,9 @@
 using System;
 using System.Runtime.InteropServices;
 using CardboardXR.Hands;
-using CardboardXR.Stereo;
 using CardboardXR.UI;
 using TMPro;
 using UnityEngine;
-using UnityEngine.XR.ARFoundation;
 
 namespace CardboardXR.Demos.PcVr
 {
@@ -89,15 +87,14 @@ namespace CardboardXR.Demos.PcVr
         {
             if (m_CameraSelector == null)
             {
-                m_CameraSelector = FindFirstObjectByType<HandCameraModeSelector>();
+                m_CameraSelector = FindAnyObjectByType<HandCameraModeSelector>();
                 if (m_CameraSelector == null)
                     m_CameraSelector = gameObject.AddComponent<HandCameraModeSelector>();
             }
             var tracker = m_Core != null && m_Core.HandTracker != null
                 ? m_Core.HandTracker
-                : FindFirstObjectByType<HandTracker>();
-            var occ = FindFirstObjectByType<AROcclusionManager>();
-            m_CameraSelector.BindDependencies(tracker, occ);
+                : FindAnyObjectByType<HandTracker>();
+            m_CameraSelector.BindDependencies(tracker);
         }
 
         void BuildPanel()

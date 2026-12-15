@@ -211,7 +211,7 @@ namespace CardboardXR.Hands
         int m_LoopGeneration;
         int m_MissedPresenceFrames;
         byte[] m_UltraWideBgra;
-        long m_LastUltraWideSeq;
+        ulong m_LastUltraWideSeq;
         bool m_WasPaused;
         // When the palm detector may next look for a hand, and the landmarker next run.
         float m_NextSearch;
@@ -924,9 +924,9 @@ namespace CardboardXR.Hands
                     m_UltraWideBgra, out var uwW, out var uwH,
                     out var fx, out var fy, out var cx, out var cy, out var ptsNs, out var seq))
                 return false;
-            if (uwW <= 0 || uwH <= 0 || (long)seq == m_LastUltraWideSeq)
+            if (uwW <= 0 || uwH <= 0 || seq == m_LastUltraWideSeq)
                 return false;
-            m_LastUltraWideSeq = (long)seq;
+            m_LastUltraWideSeq = seq;
 
             var divisor = Mathf.Max(1, Mathf.CeilToInt(uwW / (float)m_MaxImageWidth));
             var outW = Mathf.Max(1, uwW / divisor);
@@ -967,7 +967,7 @@ namespace CardboardXR.Hands
         {
             timestampNs = 0;
             if (m_CameraModeSelector == null)
-                m_CameraModeSelector = FindFirstObjectByType<HandCameraModeSelector>();
+                m_CameraModeSelector = FindAnyObjectByType<HandCameraModeSelector>();
             if (m_CameraModeSelector != null &&
                 m_CameraModeSelector.ActiveMode == HandCameraMode.UltraWide05xNoLiDAR)
                 return TryTakeUltraWideImage(out timestampNs);

@@ -67,6 +67,13 @@ namespace CardboardXR.Hands
             return n > 0 ? Encoding.UTF8.GetString(m_StatusBytes, 0, n) : "0.5x pending";
         }
 
+        public void BindDependencies(HandTracker tracker)
+        {
+            if (m_OcclusionManager == null)
+                m_OcclusionManager = FindAnyObjectByType<AROcclusionManager>();
+            BindDependencies(tracker, m_OcclusionManager);
+        }
+
         public void BindDependencies(HandTracker tracker, AROcclusionManager occlusion)
         {
             if (tracker != null) m_HandTracker = tracker;
@@ -78,9 +85,9 @@ namespace CardboardXR.Hands
         {
             m_UltraWideSupported = CardboardXR_UltraWideSupported() != 0;
             if (m_HandTracker == null)
-                m_HandTracker = FindFirstObjectByType<HandTracker>();
+                m_HandTracker = FindAnyObjectByType<HandTracker>();
             if (m_OcclusionManager == null)
-                m_OcclusionManager = FindFirstObjectByType<AROcclusionManager>();
+                m_OcclusionManager = FindAnyObjectByType<AROcclusionManager>();
             var saved = (HandCameraMode)SettingsStore.Current.cameraMode;
             ApplyMode(saved == HandCameraMode.UltraWide05xNoLiDAR && m_UltraWideSupported
                 ? HandCameraMode.UltraWide05xNoLiDAR
@@ -154,7 +161,7 @@ namespace CardboardXR.Hands
             }
 
             if (m_HandTracker == null)
-                m_HandTracker = FindFirstObjectByType<HandTracker>();
+                m_HandTracker = FindAnyObjectByType<HandTracker>();
             if (m_HandTracker != null)
             {
                 m_HandTracker.SetCameraModeSelector(this);
