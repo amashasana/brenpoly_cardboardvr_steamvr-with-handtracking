@@ -23,6 +23,29 @@ jobs:
           sudo swapon /mnt/swapfile
           free -h
 
+      - name: Remove duplicate or stale script copies
+        run: |
+          python3 - << 'PY'
+          from pathlib import Path
+          canonical = {
+              "SettingsStore.cs": Path("Assets/_Project/Scripts/Hands/SettingsStore.cs"),
+              "HandCameraModeSelector.cs": Path("Assets/_Project/Scripts/Hands/HandCameraModeSelector.cs"),
+              "HandTracker.cs": Path("Assets/_Project/Scripts/Hands/HandTracker.cs"),
+              "Settings.cs": Path("Assets/_Project/Demos/PcVr/Scripts/Settings.cs"),
+              "UltraWideHandCamera.mm": Path("Assets/Plugins/iOS/UltraWideHandCamera.mm"),
+              "CardboardXRDeviceState.mm": Path("Assets/Plugins/iOS/CardboardXRDeviceState.mm"),
+          }
+          assets = Path("Assets")
+          if assets.is_dir():
+              for fname, keep in canonical.items():
+                  for found in assets.rglob(fname):
+                      if found.resolve() != keep.resolve():
+                          print(f"Removing duplicate: {found}")
+                          found.unlink(missing_ok=True)
+                          meta = found.with_name(found.name + ".meta")
+                          meta.unlink(missing_ok=True)
+          PY
+
       - name: Export iOS Xcode project with Unity
         uses: game-ci/unity-builder@v4
         env:

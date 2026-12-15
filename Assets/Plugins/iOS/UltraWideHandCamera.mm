@@ -7,6 +7,7 @@
 #import <CoreVideo/CoreVideo.h>
 #import <Foundation/Foundation.h>
 #import <simd/simd.h>
+#include <algorithm>
 #import <cstring>
 #import <mutex>
 #import <string>
