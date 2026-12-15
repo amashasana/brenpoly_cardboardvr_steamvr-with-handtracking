@@ -101,7 +101,16 @@ namespace CardboardXR.UI
             Apply();
         }
 
-        void OnEnable() => Apply();
+        void OnEnable()
+        {
+            M3Theme.ThemeChanged += Apply;
+            Apply();
+        }
+
+        void OnDisable()
+        {
+            M3Theme.ThemeChanged -= Apply;
+        }
 
         void Update()
         {

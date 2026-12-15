@@ -1,10 +1,11 @@
+using System;
 using UnityEngine;
 
 namespace CardboardXR.UI
 {
     // Material 3's design tokens as the app uses them, following Material Design for XR
-    // (developer.android.com/design/ui/xr): the baseline dark color scheme, the type scale, shapes,
-    // and how big a dp is in the world.
+    // (developer.android.com/design/ui/xr): dynamic dark/light Liquid Glass color schemes,
+    // the type scale, shapes, and how big a dp is in the world.
     //   Android XR sizes UI in dp, at 0.868 dmm each; a dmm is a millimeter seen from a meter away, so
     //   1 dp at distance d is 0.868 d mm. A phone in a Cardboard viewer has about half a headset's
     //   pixels per degree, so everything is CardboardScale times bigger than that: 14 dp text, XR's
@@ -14,6 +15,7 @@ namespace CardboardXR.UI
     {
         public const float k_DpToDmm = 0.868f;
         public const float k_DefaultCardboardScale = 1.6f;
+        public const string k_DarkModePrefKey = "cbxr_dark_mode";
 
         // Set at startup from the "uiScale" launch option (percent); see UiScaleOption.
         public static float CardboardScale { get; set; } = k_DefaultCardboardScale;
@@ -27,24 +29,89 @@ namespace CardboardXR.UI
 
         public static float DpToMeters(float dp, float distance) => dp * k_DpToDmm * 1e-3f * distance * CardboardScale;
 
-        // Baseline dark scheme.
-        public static readonly Color Primary = Hex(0xD0BCFF);
-        public static readonly Color OnPrimary = Hex(0x381E72);
-        public static readonly Color PrimaryContainer = Hex(0x4F378B);
-        public static readonly Color OnPrimaryContainer = Hex(0xEADDFF);
-        public static readonly Color SecondaryContainer = Hex(0x4A4458);
-        public static readonly Color OnSecondaryContainer = Hex(0xE8DEF8);
-        public static readonly Color Surface = Hex(0x141218);
-        public static readonly Color SurfaceContainer = Hex(0x211F26);
-        public static readonly Color SurfaceContainerHigh = Hex(0x2B2930);
-        public static readonly Color SurfaceContainerHighest = Hex(0x36343B);
-        public static readonly Color OnSurface = Hex(0xE6E0E9);
-        public static readonly Color OnSurfaceVariant = Hex(0xCAC4D0);
-        public static readonly Color Outline = Hex(0x938F99);
-        public static readonly Color OutlineVariant = Hex(0x49454F);
-        public static readonly Color Error = Hex(0xF2B8B5);
-        public static readonly Color InverseSurface = Hex(0xE6E0E9);
-        public static readonly Color InverseOnSurface = Hex(0x322F35);
+        public static bool IsDarkMode { get; private set; } = true;
+        public static event Action ThemeChanged;
+
+        // Active color tokens (defaulting to Dark Liquid Glass).
+        public static Color Primary { get; private set; } = Hex(0xD0BCFF);
+        public static Color OnPrimary { get; private set; } = Hex(0x381E72);
+        public static Color PrimaryContainer { get; private set; } = Hex(0x4F378B);
+        public static Color OnPrimaryContainer { get; private set; } = Hex(0xEADDFF);
+        public static Color SecondaryContainer { get; private set; } = Hex(0x4A4458);
+        public static Color OnSecondaryContainer { get; private set; } = Hex(0xE8DEF8);
+        public static Color Surface { get; private set; } = Hex(0x141218);
+        public static Color SurfaceContainer { get; private set; } = Hex(0x211F26);
+        public static Color SurfaceContainerHigh { get; private set; } = Hex(0x2B2930);
+        public static Color SurfaceContainerHighest { get; private set; } = Hex(0x36343B);
+        public static Color OnSurface { get; private set; } = Hex(0xE6E0E9);
+        public static Color OnSurfaceVariant { get; private set; } = Hex(0xCAC4D0);
+        public static Color Outline { get; private set; } = Hex(0x938F99);
+        public static Color OutlineVariant { get; private set; } = Hex(0x49454F);
+        public static Color Error { get; private set; } = Hex(0xF2B8B5);
+        public static Color InverseSurface { get; private set; } = Hex(0xE6E0E9);
+        public static Color InverseOnSurface { get; private set; } = Hex(0x322F35);
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+        static void LoadSavedTheme()
+        {
+            SetDarkMode(PlayerPrefs.GetInt(k_DarkModePrefKey, 1) != 0, persist: false);
+        }
+
+        public static void SetDarkMode(bool dark, bool persist = true)
+        {
+            bool changed = IsDarkMode != dark;
+            IsDarkMode = dark;
+
+            if (dark)
+            {
+                Primary = Hex(0xD0BCFF);
+                OnPrimary = Hex(0x381E72);
+                PrimaryContainer = Hex(0x4F378B);
+                OnPrimaryContainer = Hex(0xEADDFF);
+                SecondaryContainer = Hex(0x4A4458);
+                OnSecondaryContainer = Hex(0xE8DEF8);
+                Surface = Hex(0x141218);
+                SurfaceContainer = Hex(0x211F26);
+                SurfaceContainerHigh = Hex(0x2B2930);
+                SurfaceContainerHighest = Hex(0x36343B);
+                OnSurface = Hex(0xE6E0E9);
+                OnSurfaceVariant = Hex(0xCAC4D0);
+                Outline = Hex(0x938F99);
+                OutlineVariant = Hex(0x49454F);
+                Error = Hex(0xF2B8B5);
+                InverseSurface = Hex(0xE6E0E9);
+                InverseOnSurface = Hex(0x322F35);
+            }
+            else
+            {
+                Primary = Hex(0x6750A4);
+                OnPrimary = Hex(0xFFFFFF);
+                PrimaryContainer = Hex(0xEADDFF);
+                OnPrimaryContainer = Hex(0x21005D);
+                SecondaryContainer = Hex(0xE8DEF8);
+                OnSecondaryContainer = Hex(0x1D192B);
+                Surface = Hex(0xFEF7FF);
+                SurfaceContainer = Hex(0xF3EDF7);
+                SurfaceContainerHigh = Hex(0xECE6F0);
+                SurfaceContainerHighest = Hex(0xE6E0E9);
+                OnSurface = Hex(0x1D1B20);
+                OnSurfaceVariant = Hex(0x49454F);
+                Outline = Hex(0x79747E);
+                OutlineVariant = Hex(0xCAC4D0);
+                Error = Hex(0xB3261E);
+                InverseSurface = Hex(0x322F35);
+                InverseOnSurface = Hex(0xF5EFF7);
+            }
+
+            if (persist)
+            {
+                PlayerPrefs.SetInt(k_DarkModePrefKey, dark ? 1 : 0);
+                PlayerPrefs.Save();
+            }
+
+            if (changed)
+                ThemeChanged?.Invoke();
+        }
 
         // State layers: the content color at these opacities over the container. Twice Material's 8% and
         // 10%: through a phone in a viewer, at about half a headset's pixels per degree, those were

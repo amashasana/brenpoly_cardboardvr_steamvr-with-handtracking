@@ -53,6 +53,16 @@ namespace CardboardXR.UI
             ["front_hand"] = 0xe769,
             ["apps"] = 0xe5c3,
             ["bolt"] = 0xea0b,
+            ["handyman"] = 0xf10b,
+            ["build"] = 0xe869,
+            ["dark_mode"] = 0xe51c,
+            ["light_mode"] = 0xe518,
+            ["thermostat"] = 0xf076,
+            ["device_thermostat"] = 0xe1ff,
+            ["memory"] = 0xe322,
+            ["speed"] = 0xe9e4,
+            ["display_settings"] = 0xeb97,
+            ["tune"] = 0xe429,
         };
 
         // The icon's character, for a TMP text set in the icon font; empty for an unknown name.

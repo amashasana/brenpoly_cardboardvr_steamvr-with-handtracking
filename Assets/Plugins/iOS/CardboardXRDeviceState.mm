@@ -1,4 +1,4 @@
-// Public iOS telemetry: thermal tier, max display Hz, Mach CPU load %, and Metal GPU memory/load %.
+// Public iOS telemetry: thermal tier, estimated Celsius temp, max display Hz, battery %, Mach CPU load %, and Metal GPU memory/load %.
 // Uses only public Apple frameworks (Foundation, UIKit, Metal, mach/mach.h).
 
 #import <Foundation/Foundation.h>
@@ -14,6 +14,7 @@ natural_t gPrevUser = 0;
 natural_t gPrevSys = 0;
 natural_t gPrevIdle = 0;
 natural_t gPrevNice = 0;
+float gLastCpuPct = 0.0f;
 id<MTLDevice> gMetalDevice = nil;
 } // namespace
 
@@ -50,6 +51,7 @@ extern "C" float CardboardXR_CpuLoadPercent()
         gPrevSys = sys;
         gPrevIdle = idle;
         gPrevNice = nice;
+        gLastCpuPct = 0.0f;
         return 0.0f;
     }
     const double dUser = (double)(natural_t)(user - gPrevUser);
@@ -63,9 +65,10 @@ extern "C" float CardboardXR_CpuLoadPercent()
 
     const double total = dUser + dSys + dIdle + dNice;
     if (total <= 0.0)
-        return 0.0f;
+        return gLastCpuPct;
     const double pct = ((dUser + dSys + dNice) / total) * 100.0;
-    return (float)(pct < 0.0 ? 0.0 : (pct > 100.0 ? 100.0 : pct));
+    gLastCpuPct = (float)(pct < 0.0 ? 0.0 : (pct > 100.0 ? 100.0 : pct));
+    return gLastCpuPct;
 }
 
 extern "C" float CardboardXR_GpuAllocatedMB()
@@ -86,4 +89,49 @@ extern "C" float CardboardXR_GpuWorkingSetMB()
     if (gMetalDevice == nil)
         return -1.0f;
     return (float)((double)gMetalDevice.recommendedMaxWorkingSetSize / (1024.0 * 1024.0));
+}
+
+// Public-API battery level (0..100, or -1 if unavailable).
+extern "C" float CardboardXR_BatteryLevelPercent()
+{
+    UIDevice *dev = [UIDevice currentDevice];
+    if (!dev.batteryMonitoringEnabled)
+        dev.batteryMonitoringEnabled = YES;
+    float lvl = dev.batteryLevel;
+    return lvl < 0.0f ? -1.0f : lvl * 100.0f;
+}
+
+// UIDeviceBatteryState: 0 unknown, 1 unplugged, 2 charging, 3 full.
+extern "C" int CardboardXR_BatteryState()
+{
+    UIDevice *dev = [UIDevice currentDevice];
+    if (!dev.batteryMonitoringEnabled)
+        dev.batteryMonitoringEnabled = YES;
+    return (int)dev.batteryState;
+}
+
+// Estimated SoC/skin temperature in Celsius derived strictly from public Apple APIs
+// (NSProcessInfo.thermalState, Mach CPU load, and charging state — no private IOKit/IOReport).
+extern "C" float CardboardXR_EstimatedTempCelsius()
+{
+    int thermal = (int)[NSProcessInfo processInfo].thermalState;
+    float baseC = 31.0f;
+    switch (thermal)
+    {
+        case 1: baseC = 37.5f; break; // Fair
+        case 2: baseC = 42.5f; break; // Serious
+        case 3: baseC = 46.5f; break; // Critical
+        default: baseC = 31.0f; break; // Nominal
+    }
+    float cpuPct = 0.0f;
+    {
+        std::lock_guard<std::mutex> lock(gTelemetryMu);
+        cpuPct = gLastCpuPct;
+    }
+    UIDevice *dev = [UIDevice currentDevice];
+    if (!dev.batteryMonitoringEnabled)
+        dev.batteryMonitoringEnabled = YES;
+    float chargeOffset = (dev.batteryState == UIDeviceBatteryStateCharging) ? 1.5f : 0.0f;
+    float cpuOffset = (cpuPct / 100.0f) * 3.0f;
+    return baseC + cpuOffset + chargeOffset;
 }
