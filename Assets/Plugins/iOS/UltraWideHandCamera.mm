@@ -1,13 +1,15 @@
-// Parallel 0.5x Ultra Wide camera stream for wide-FOV hand tracking alongside ARKit 1x world tracking.
-// Keeps ARWorldTrackingConfiguration untouched for 6DoF head pose while capturing BGRA frames,
-// presentation timestamps, and simd matrix_float3x3 intrinsics from AVCaptureDeviceTypeBuiltInUltraWideCamera.
+// Double-checked 0.5x Ultra Wide AVCaptureMultiCamSession bridge for iPhone Pro devices.
+// Enforces fmt.isMultiCamSupported, observes runtime errors/interruptions, reads simd matrix_float3x3
+// intrinsics (48 bytes), and preserves ARKit 1x world tracking for 6DoF head pose.
 
 #import <AVFoundation/AVFoundation.h>
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
 #import <Foundation/Foundation.h>
 #import <simd/simd.h>
+#import <cstring>
 #import <mutex>
+#import <string>
 #import <vector>
 
 @interface CardboardXRUWDelegate : NSObject <AVCaptureVideoDataOutputSampleBufferDelegate>
@@ -18,6 +20,8 @@ std::mutex gUwMutex;
 AVCaptureMultiCamSession* gUwSession = nil;
 dispatch_queue_t gUwQueue = nil;
 CardboardXRUWDelegate* gUwDelegate = nil;
+id gRuntimeErrObserver = nil;
+id gInterruptObserver = nil;
 std::vector<uint8_t> gLatestBgra;
 int gLatestWidth = 0;
 int gLatestHeight = 0;
@@ -27,6 +31,7 @@ float gCx = 0.0f;
 float gCy = 0.0f;
 int64_t gLatestPtsNs = 0;
 uint64_t gFrameSeq = 0;
+std::string gStatus = "Idle";
 } // namespace
 
 @implementation CardboardXRUWDelegate
@@ -77,6 +82,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
         }
         if (ptsNs > 0) gLatestPtsNs = ptsNs;
         ++gFrameSeq;
+        gStatus = "Active " + std::to_string(w) + "x" + std::to_string(h);
     }
     CVPixelBufferUnlockBaseAddress(pb, kCVPixelBufferLock_ReadOnly);
 }
@@ -94,55 +100,86 @@ extern "C" int CardboardXR_UltraWideSupported()
 extern "C" void CardboardXR_UltraWideStop()
 {
     AVCaptureMultiCamSession* toStop = nil;
+    id errObs = nil;
+    id intObs = nil;
     {
         std::lock_guard<std::mutex> lock(gUwMutex);
         toStop = gUwSession;
+        errObs = gRuntimeErrObserver;
+        intObs = gInterruptObserver;
         gUwSession = nil;
         gUwDelegate = nil;
+        gRuntimeErrObserver = nil;
+        gInterruptObserver = nil;
         gLatestBgra.clear();
         gLatestWidth = 0;
         gLatestHeight = 0;
         gLatestPtsNs = 0;
+        gStatus = "Stopped";
     }
-    if (toStop != nil) {
-        [toStop stopRunning];
-    }
+    if (errObs != nil) [[NSNotificationCenter defaultCenter] removeObserver:errObs];
+    if (intObs != nil) [[NSNotificationCenter defaultCenter] removeObserver:intObs];
+    if (toStop != nil) [toStop stopRunning];
 }
 
 extern "C" int CardboardXR_UltraWideStart()
 {
-    if (!CardboardXR_UltraWideSupported()) return 0;
+    if (!CardboardXR_UltraWideSupported()) {
+        std::lock_guard<std::mutex> lock(gUwMutex);
+        gStatus = "MultiCam unsupported";
+        return 0;
+    }
     CardboardXR_UltraWideStop();
 
     AVCaptureDevice* dev = [AVCaptureDevice defaultDeviceWithDeviceType:AVCaptureDeviceTypeBuiltInUltraWideCamera
                                                               mediaType:AVMediaTypeVideo
                                                                position:AVCaptureDevicePositionBack];
-    if (!dev) return 0;
+    if (!dev) {
+        std::lock_guard<std::mutex> lock(gUwMutex);
+        gStatus = "No 0.5x sensor";
+        return 0;
+    }
 
-    // Pick lowest-bandwidth >= 640x480 format (<= 1280x720) to keep thermal load and copy size low.
-    if ([dev lockForConfiguration:nil]) {
+    // Select a multi-cam-compatible format (isMultiCamSupported == YES) between 640x480 and 1280x720.
+    NSError* cfgErr = nil;
+    if ([dev lockForConfiguration:&cfgErr] && cfgErr == nil) {
         AVCaptureDeviceFormat* chosen = nil;
+        AVCaptureDeviceFormat* fallback = nil;
         int bestPixels = INT_MAX;
+        int fallbackPixels = INT_MAX;
         for (AVCaptureDeviceFormat* fmt in dev.formats) {
+            if (@available(iOS 13.0, *)) {
+                if (!fmt.isMultiCamSupported) continue;
+            }
             CMVideoDimensions dim = CMVideoFormatDescriptionGetDimensions(fmt.formatDescription);
             const int px = dim.width * dim.height;
             if (dim.width >= 640 && dim.height >= 480 && dim.width <= 1280 && dim.height <= 720 && px < bestPixels) {
                 bestPixels = px;
                 chosen = fmt;
+            } else if (dim.width >= 640 && dim.height >= 480 && dim.width <= 1920 && dim.height <= 1440 && px < fallbackPixels) {
+                fallbackPixels = px;
+                fallback = fmt;
             }
         }
-        if (chosen) dev.activeFormat = chosen;
+        AVCaptureDeviceFormat* selected = chosen != nil ? chosen : fallback;
+        if (selected) dev.activeFormat = selected;
         [dev unlockForConfiguration];
     }
 
     NSError* err = nil;
     AVCaptureDeviceInput* input = [AVCaptureDeviceInput deviceInputWithDevice:dev error:&err];
-    if (!input || err) return 0;
+    if (!input || err) {
+        std::lock_guard<std::mutex> lock(gUwMutex);
+        gStatus = err ? std::string([[err localizedDescription] UTF8String]) : "Input init failed";
+        return 0;
+    }
 
     AVCaptureMultiCamSession* session = [[AVCaptureMultiCamSession alloc] init];
     [session beginConfiguration];
     if (![session canAddInput:input]) {
         [session commitConfiguration];
+        std::lock_guard<std::mutex> lock(gUwMutex);
+        gStatus = "Cannot add 0.5x input";
         return 0;
     }
     [session addInputWithNoConnections:input];
@@ -154,6 +191,8 @@ extern "C" int CardboardXR_UltraWideStart()
     };
     if (![session canAddOutput:out]) {
         [session commitConfiguration];
+        std::lock_guard<std::mutex> lock(gUwMutex);
+        gStatus = "Cannot add BGRA output";
         return 0;
     }
     [session addOutputWithNoConnections:out];
@@ -163,11 +202,15 @@ extern "C" int CardboardXR_UltraWideStart()
                                                  sourceDevicePosition:AVCaptureDevicePositionBack];
     if (ports.count == 0) {
         [session commitConfiguration];
+        std::lock_guard<std::mutex> lock(gUwMutex);
+        gStatus = "No 0.5x video port";
         return 0;
     }
     AVCaptureConnection* conn = [AVCaptureConnection connectionWithInputPorts:ports output:out];
     if (![session canAddConnection:conn]) {
         [session commitConfiguration];
+        std::lock_guard<std::mutex> lock(gUwMutex);
+        gStatus = "Cannot connect 0.5x port";
         return 0;
     }
     [session addConnection:conn];
@@ -175,6 +218,25 @@ extern "C" int CardboardXR_UltraWideStart()
         conn.cameraIntrinsicMatrixDeliveryEnabled = YES;
     }
     [session commitConfiguration];
+
+    id errObs = [[NSNotificationCenter defaultCenter]
+        addObserverForName:AVCaptureSessionRuntimeErrorNotification
+                    object:session
+                     queue:nil
+                usingBlock:^(NSNotification* note) {
+                    NSError* runErr = note.userInfo[AVCaptureSessionErrorKey];
+                    std::lock_guard<std::mutex> lock(gUwMutex);
+                    gStatus = runErr ? std::string([[runErr localizedDescription] UTF8String]) : "Session runtime error";
+                }];
+    id intObs = [[NSNotificationCenter defaultCenter]
+        addObserverForName:AVCaptureSessionWasInterruptedNotification
+                    object:session
+                     queue:nil
+                usingBlock:^(NSNotification* note) {
+                    (void)note;
+                    std::lock_guard<std::mutex> lock(gUwMutex);
+                    gStatus = "Interrupted by iOS camera";
+                }];
 
     dispatch_queue_t q = dispatch_queue_create("com.cardboardxr.ultrawide.hands", DISPATCH_QUEUE_SERIAL);
     CardboardXRUWDelegate* del = [[CardboardXRUWDelegate alloc] init];
@@ -185,11 +247,24 @@ extern "C" int CardboardXR_UltraWideStart()
         gUwQueue = q;
         gUwDelegate = del;
         gUwSession = session;
+        gRuntimeErrObserver = errObs;
+        gInterruptObserver = intObs;
+        gStatus = "Starting 0.5x...";
     }
     dispatch_async(q, ^{
         [session startRunning];
     });
     return 1;
+}
+
+extern "C" int CardboardXR_UltraWideGetStatus(char* outBuf, int cap)
+{
+    if (!outBuf || cap <= 1) return 0;
+    std::lock_guard<std::mutex> lock(gUwMutex);
+    const size_t n = std::min<size_t>((size_t)cap - 1, gStatus.size());
+    if (n > 0) memcpy(outBuf, gStatus.data(), n);
+    outBuf[n] = '\0';
+    return (int)n;
 }
 
 extern "C" int CardboardXR_UltraWideCopyLatestBGRA(

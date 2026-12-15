@@ -109,6 +109,12 @@ namespace CardboardXR.Hands
         [SerializeField] AROcclusionManager m_Occlusion;
         [Tooltip("Optional startup/settings selector switching hand input between 1x + LiDAR and 0.5x Ultra Wide.")]
         [SerializeField] HandCameraModeSelector m_CameraModeSelector;
+
+        public void SetCameraModeSelector(HandCameraModeSelector selector)
+        {
+            if (selector != null)
+                m_CameraModeSelector = selector;
+        }
         [Tooltip("Optional: tracking pauses while it scans for surfaces.")]
         [SerializeField] RoomBoundary m_Room;
         [SerializeField] ModelAsset m_Detector;
@@ -960,6 +966,8 @@ namespace CardboardXR.Hands
         bool TryTakeImage(out long timestampNs)
         {
             timestampNs = 0;
+            if (m_CameraModeSelector == null)
+                m_CameraModeSelector = FindFirstObjectByType<HandCameraModeSelector>();
             if (m_CameraModeSelector != null &&
                 m_CameraModeSelector.ActiveMode == HandCameraMode.UltraWide05xNoLiDAR)
                 return TryTakeUltraWideImage(out timestampNs);

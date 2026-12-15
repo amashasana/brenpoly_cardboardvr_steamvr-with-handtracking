@@ -1,5 +1,6 @@
 using System;
 using System.Runtime.InteropServices;
+using System.Text;
 using UnityEngine;
 using UnityEngine.XR.ARFoundation;
 using UnityEngine.XR.ARSubsystems;
@@ -13,9 +14,8 @@ namespace CardboardXR.Hands
     }
 
     /// <summary>
-    /// Manages switching hand-tracking input between 1x Wide + LiDAR depth and 0.5x Ultra Wide
+    /// Switches hand-tracking input between 1x Wide + LiDAR depth and 0.5x Ultra Wide
     /// (AVCaptureMultiCamSession, no LiDAR) while keeping ARKit 1x world tracking intact for 6DoF head pose.
-    /// Persisted via JSON inside Settings (no PlayerPrefs).
     /// </summary>
     public sealed class HandCameraModeSelector : MonoBehaviour
     {
@@ -24,6 +24,7 @@ namespace CardboardXR.Hands
 
         HandCameraMode m_ActiveMode = HandCameraMode.Wide1xWithLiDAR;
         bool m_UltraWideSupported;
+        readonly byte[] m_StatusBytes = new byte[128];
 
         public HandCameraMode ActiveMode => m_ActiveMode;
         public bool IsUltraWideSupported => m_UltraWideSupported;
@@ -33,6 +34,7 @@ namespace CardboardXR.Hands
         [DllImport("__Internal")] static extern int CardboardXR_UltraWideSupported();
         [DllImport("__Internal")] static extern int CardboardXR_UltraWideStart();
         [DllImport("__Internal")] static extern void CardboardXR_UltraWideStop();
+        [DllImport("__Internal")] static extern int CardboardXR_UltraWideGetStatus(byte[] outBuf, int cap);
         [DllImport("__Internal")]
         static extern int CardboardXR_UltraWideCopyLatestBGRA(
             byte[] dst, int dstCapacityBytes,
@@ -44,6 +46,7 @@ namespace CardboardXR.Hands
         static int CardboardXR_UltraWideSupported() => 0;
         static int CardboardXR_UltraWideStart() => 0;
         static void CardboardXR_UltraWideStop() { }
+        static int CardboardXR_UltraWideGetStatus(byte[] outBuf, int cap) => 0;
         static int CardboardXR_UltraWideCopyLatestBGRA(
             byte[] dst, int dstCapacityBytes,
             out int outWidth, out int outHeight,
@@ -56,10 +59,19 @@ namespace CardboardXR.Hands
         }
 #endif
 
+        public string GetCameraStatus()
+        {
+            if (m_ActiveMode == HandCameraMode.Wide1xWithLiDAR)
+                return "1x + LiDAR";
+            int n = CardboardXR_UltraWideGetStatus(m_StatusBytes, m_StatusBytes.Length);
+            return n > 0 ? Encoding.UTF8.GetString(m_StatusBytes, 0, n) : "0.5x pending";
+        }
+
         public void BindDependencies(HandTracker tracker, AROcclusionManager occlusion)
         {
             if (tracker != null) m_HandTracker = tracker;
             if (occlusion != null) m_OcclusionManager = occlusion;
+            if (m_HandTracker != null) m_HandTracker.SetCameraModeSelector(this);
         }
 
         void Awake()
@@ -69,7 +81,7 @@ namespace CardboardXR.Hands
                 m_HandTracker = FindFirstObjectByType<HandTracker>();
             if (m_OcclusionManager == null)
                 m_OcclusionManager = FindFirstObjectByType<AROcclusionManager>();
-            var saved = (HandCameraMode)Settings.Current.cameraMode;
+            var saved = (HandCameraMode)SettingsStore.Current.cameraMode;
             ApplyMode(saved == HandCameraMode.UltraWide05xNoLiDAR && m_UltraWideSupported
                 ? HandCameraMode.UltraWide05xNoLiDAR
                 : HandCameraMode.Wide1xWithLiDAR, persist: false);
@@ -129,8 +141,8 @@ namespace CardboardXR.Hands
             m_ActiveMode = mode;
             if (persist)
             {
-                Settings.Current.cameraMode = (int)mode;
-                Settings.Save();
+                SettingsStore.Current.cameraMode = (int)mode;
+                SettingsStore.Save();
             }
 
             if (m_OcclusionManager != null)
@@ -141,8 +153,13 @@ namespace CardboardXR.Hands
                     useUltraWide ? HumanSegmentationDepthMode.Disabled : HumanSegmentationDepthMode.Fastest;
             }
 
+            if (m_HandTracker == null)
+                m_HandTracker = FindFirstObjectByType<HandTracker>();
             if (m_HandTracker != null)
+            {
+                m_HandTracker.SetCameraModeSelector(this);
                 m_HandTracker.SuppressDepth = useUltraWide;
+            }
 
             ModeChanged?.Invoke(m_ActiveMode);
             return m_ActiveMode;
