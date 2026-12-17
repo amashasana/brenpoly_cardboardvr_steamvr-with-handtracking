@@ -23,7 +23,7 @@ namespace CardboardXR.Demos.FlatViewer
     /// <summary>
     /// Floating circular-arc cinema screen with adjustable curvature (Flat to Full Wrap around the
     /// viewer's head), resize up to 5.0x, gaze-driven move, optional stereo SBS/TB support, and
-    /// 9 selectable environments backed by seamless 1024x512 equirectangular panoramas.
+    /// 9 selectable environments backed by seamless 4096x2048 equirectangular panoramas.
     /// </summary>
     public class FlatScreen : MonoBehaviour
     {

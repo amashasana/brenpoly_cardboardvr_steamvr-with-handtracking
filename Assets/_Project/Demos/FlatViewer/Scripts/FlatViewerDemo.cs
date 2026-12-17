@@ -47,6 +47,8 @@ namespace CardboardXR.Demos.FlatViewer
         bool m_ControlsShown;
         bool m_SavedPassthrough;
         bool m_HasSavedPassthrough;
+        bool m_SavedDisableScanning;
+        bool m_HasSavedBoundary;
 
         RectTransform m_Panel;
         Image m_PanelImage;
@@ -87,6 +89,14 @@ namespace CardboardXR.Demos.FlatViewer
             m_Screen.ScreenClicked += OnScreenClicked;
             M3Theme.ThemeChanged += ApplyThemeColors;
 
+            // Hide room-scan '+' grid markers and stop background plane detection while watching.
+            if (m_Core != null && m_Core.Boundary != null)
+            {
+                m_SavedDisableScanning = m_Core.Boundary.DisableScanning;
+                m_HasSavedBoundary = true;
+                m_Core.Boundary.DisableScanning = true;
+            }
+
             m_Picker = GetComponent<LocalVideoPicker>() ?? gameObject.AddComponent<LocalVideoPicker>();
             m_Screen.ResetPosition(m_Core.Head);
             BuildPanel();
@@ -114,6 +124,7 @@ namespace CardboardXR.Demos.FlatViewer
                 m_Screen.Show(null, default);
             }
             RestorePassthrough();
+            RestoreBoundary();
             ReleaseTexture();
             if (m_Panel != null)
             {
@@ -133,6 +144,7 @@ namespace CardboardXR.Demos.FlatViewer
         {
             M3Theme.ThemeChanged -= ApplyThemeColors;
             RestorePassthrough();
+            RestoreBoundary();
             ReleaseTexture();
         }
 
@@ -206,7 +218,7 @@ namespace CardboardXR.Demos.FlatViewer
             }
             player.targetTexture = m_Texture;
             // Preserve the user's chosen screen position and scale across track switches.
-            // FlatScreen only reads Layout/IsStereo/EyeRect; Projection is unused for the flat quad.
+            // FlatScreen only reads Layout/IsStereo/EyeRect; Projection is unused for the curved arc screen.
             var format = new VideoFormat(Projection.Full360, entry.Format.Layout);
             m_Screen.Show(m_Texture, format);
             player.Play();
@@ -284,6 +296,15 @@ namespace CardboardXR.Demos.FlatViewer
             {
                 m_Core.Passthrough.Choose(m_SavedPassthrough);
                 m_HasSavedPassthrough = false;
+            }
+        }
+
+        void RestoreBoundary()
+        {
+            if (m_HasSavedBoundary && m_Core != null && m_Core.Boundary != null)
+            {
+                m_Core.Boundary.DisableScanning = m_SavedDisableScanning;
+                m_HasSavedBoundary = false;
             }
         }
 
@@ -543,7 +564,7 @@ namespace CardboardXR.Demos.FlatViewer
 
             // Row 3: Prev BG, Environment Name (tap cycles next), Next BG
             Track(M3.IconButton("PrevBg", m_ControlsPage, "chevron_left", M3Button.Variant.Tonal, new Vector2(-232f, -186f), () => StepBackground(-1)));
-            m_BgButton = Track(M3.Button("Background", m_ControlsPage, "Wooden Lounge", M3Button.Variant.Tonal, new Vector2(0f, -186f), () => StepBackground(1), width: 396f));
+            m_BgButton = Track(M3.Button("Background", m_ControlsPage, "Wooden Lounge", M3Button.Variant.Tonal, new Vector2(0f, -186f), () => StepBackground(1), width: 392f));
             Track(M3.IconButton("NextBg", m_ControlsPage, "chevron_right", M3Button.Variant.Tonal, new Vector2(232f, -186f), () => StepBackground(1)));
         }
 
