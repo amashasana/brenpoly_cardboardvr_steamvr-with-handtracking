@@ -1,0 +1,27 @@
+{
+    "name": "CardboardXR.Demos.FlatViewer.Tests",
+    "rootNamespace": "CardboardXR.Demos.FlatViewer.Tests",
+    "references": [
+        "UnityEngine.TestRunner",
+        "UnityEditor.TestRunner",
+        "CardboardXR.Demos",
+        "CardboardXR.Demos.Video",
+        "CardboardXR.Demos.FlatViewer",
+        "CardboardXR.UI"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "nunit.framework.dll"
+    ],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "UNITY_INCLUDE_TESTS"
+    ],
+    "versionDefines": [],
+    "noEngineReferences": false
+}
