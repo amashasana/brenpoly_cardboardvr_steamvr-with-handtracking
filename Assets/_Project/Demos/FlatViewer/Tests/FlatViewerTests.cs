@@ -14,7 +14,7 @@ namespace CardboardXR.Demos.FlatViewer.Tests
         }
 
         [Test]
-        public void ClampAspect_KeepsWithinReasonableRange()
+        public void ClampAspect_KeepsWithinExactBounds()
         {
             Assert.AreEqual(16f / 9f, FlatScreen.ClampAspect(16f / 9f), 0.001f);
             Assert.AreEqual(0.5f, FlatScreen.ClampAspect(0.01f), 0.001f);
@@ -22,21 +22,63 @@ namespace CardboardXR.Demos.FlatViewer.Tests
         }
 
         [Test]
-        public void NextBackground_CyclesAllFive()
+        public void ClampCurvature_KeepsWithinZeroToOne()
         {
-            var bg = FlatBackground.Void;
-            for (int i = 0; i < 5; i++)
-                bg = FlatScreen.NextBackground(bg);
-            Assert.AreEqual(FlatBackground.Void, bg);
+            Assert.AreEqual(0f, FlatScreen.ClampCurvature(-0.5f));
+            Assert.AreEqual(1f, FlatScreen.ClampCurvature(1.8f));
+            Assert.AreEqual(0.5f, FlatScreen.ClampCurvature(0.5f), 0.001f);
         }
 
         [Test]
-        public void BackgroundLabel_ReturnsNonEmptyUniqueLabels()
+        public void NextCurvature_CyclesAllFiveSteps()
+        {
+            float c = 0f;
+            for (int i = 0; i < 5; i++)
+                c = FlatScreen.NextCurvature(c);
+            Assert.AreEqual(0f, c, 0.001f);
+        }
+
+        [Test]
+        public void CurvatureLabel_MatchesExpectedLabels()
+        {
+            Assert.AreEqual("Flat", FlatScreen.CurvatureLabel(0f));
+            Assert.AreEqual("Curve 25%", FlatScreen.CurvatureLabel(0.25f));
+            Assert.AreEqual("Curve 50%", FlatScreen.CurvatureLabel(0.5f));
+            Assert.AreEqual("Curve 75%", FlatScreen.CurvatureLabel(0.75f));
+            Assert.AreEqual("Wrap", FlatScreen.CurvatureLabel(1f));
+        }
+
+        [Test]
+        public void EffectiveArcAngleRad_RespectsHeadDistanceCap()
+        {
+            Assert.AreEqual(0f, FlatScreen.EffectiveArcAngleRad(5f, 0f, 3.5f), 0.0001f);
+            float small = FlatScreen.EffectiveArcAngleRad(2.93f, 1f, 3.5f);
+            Assert.LessOrEqual(small, 2.93f / 3.5f + 0.001f);
+            float huge = FlatScreen.EffectiveArcAngleRad(14.67f, 1f, 3.5f);
+            Assert.AreEqual(FlatScreen.k_MaxWrapAngleDeg * Mathf.Deg2Rad, huge, 0.001f);
+        }
+
+        [Test]
+        public void NextBackground_CyclesAllNine()
+        {
+            var bg = FlatBackground.Void;
+            for (int i = 0; i < FlatScreen.k_BackgroundCount; i++)
+                bg = FlatScreen.NextBackground(bg);
+            Assert.AreEqual(FlatBackground.Void, bg);
+            Assert.AreEqual(FlatBackground.Passthrough, FlatScreen.StepBackground(FlatBackground.Void, -1));
+        }
+
+        [Test]
+        public void BackgroundLabel_ReturnsAllNineNames()
         {
             Assert.AreEqual("Void", FlatScreen.BackgroundLabel(FlatBackground.Void));
-            Assert.AreEqual("Cinema", FlatScreen.BackgroundLabel(FlatBackground.Cinema));
-            Assert.AreEqual("Night Sky", FlatScreen.BackgroundLabel(FlatBackground.NightSky));
-            Assert.AreEqual("Sunset", FlatScreen.BackgroundLabel(FlatBackground.Sunset));
+            Assert.AreEqual("Wooden Lounge", FlatScreen.BackgroundLabel(FlatBackground.Cinema));
+            Assert.AreEqual("Winter Lake", FlatScreen.BackgroundLabel(FlatBackground.Aurora));
+            Assert.AreEqual("Alpine Dawn", FlatScreen.BackgroundLabel(FlatBackground.AlpineLake));
+            Assert.AreEqual("Desert Night", FlatScreen.BackgroundLabel(FlatBackground.DesertDusk));
+            Assert.AreEqual("Blazing Sunset", FlatScreen.BackgroundLabel(FlatBackground.SunsetBeach));
+            Assert.AreEqual("Starry Night", FlatScreen.BackgroundLabel(FlatBackground.NightSky));
+            Assert.AreEqual("Sunset Clouds", FlatScreen.BackgroundLabel(FlatBackground.Cloudscape));
             Assert.AreEqual("Passthrough", FlatScreen.BackgroundLabel(FlatBackground.Passthrough));
         }
 
