@@ -3,6 +3,7 @@ using CardboardXR.Demos.Video;
 using CardboardXR.Stereo;
 using UnityEngine;
 using UnityEngine.EventSystems;
+using UnityEngine.Rendering;
 
 namespace CardboardXR.Demos.FlatViewer
 {
@@ -16,16 +17,21 @@ namespace CardboardXR.Demos.FlatViewer
     }
 
     /// <summary>
-    /// Floating 16:9 (aspect-preserving) cinema screen with gaze-driven move, pinch/button resize,
-    /// optional stereo SBS/TB support, and switchable low-overhead backgrounds.
+    /// Floating curved 16:9 (aspect-preserving) cinema screen with gaze-driven move, pinch/button
+    /// resize up to 5.0x, optional stereo SBS/TB support, and switchable low-overhead backgrounds.
     /// </summary>
     public class FlatScreen : MonoBehaviour
     {
         public const float k_DefaultDistance = 3.5f;
         public const float k_DefaultHeightMeters = 1.65f;
         public const float k_MinScale = 0.5f;
-        public const float k_MaxScale = 2.8f;
+        public const float k_MaxScale = 5.0f;
         public const float k_DomeRadius = 18f;
+        public const float k_CurveDepth = 0.14f;
+
+        static readonly int k_BaseMapId = Shader.PropertyToID("_BaseMap");
+        static readonly int k_BaseColorId = Shader.PropertyToID("_BaseColor");
+        static readonly int k_CullId = Shader.PropertyToID("_Cull");
 
         [SerializeField] Material m_ScreenMaterial;
 
@@ -33,6 +39,8 @@ namespace CardboardXR.Demos.FlatViewer
         readonly Material[] m_EyeMaterials = new Material[2];
         GameObject m_ScreenRoot;
         GameObject m_Frame;
+        Mesh m_ScreenMesh;
+        Mesh m_FrameMesh;
         GameObject m_Dome;
         Mesh m_DomeMesh;
         Material m_DomeMaterial;
@@ -65,37 +73,37 @@ namespace CardboardXR.Demos.FlatViewer
             m_ScreenRoot = new GameObject("Flat Screen Root");
             m_ScreenRoot.transform.SetParent(transform, false);
 
-            // Subtle dark bezel behind the video quad for crisp cinema contrast.
-            m_Frame = GameObject.CreatePrimitive(PrimitiveType.Quad);
-            m_Frame.name = "Screen Frame";
+            m_ScreenMesh = BuildCurvedScreenMesh("Curved Screen Mesh", k_CurveDepth, 24);
+            m_FrameMesh = BuildCurvedScreenMesh("Curved Frame Mesh", k_CurveDepth, 24);
+
+            // Subtle dark curved bezel behind the video screen for crisp cinema contrast.
+            m_Frame = new GameObject("Screen Frame");
             m_Frame.transform.SetParent(m_ScreenRoot.transform, false);
-            m_Frame.transform.localPosition = new Vector3(0f, 0f, 0.01f);
-            var frameCol = m_Frame.GetComponent<Collider>();
-            if (frameCol != null) Destroy(frameCol);
+            m_Frame.transform.localPosition = new Vector3(0f, 0f, 0.02f);
+            m_Frame.AddComponent<MeshFilter>().sharedMesh = m_FrameMesh;
+            var frameRend = m_Frame.AddComponent<MeshRenderer>();
             var frameMat = new Material(unlit) { name = "Flat Screen Frame" };
-            frameMat.color = new Color(0.06f, 0.06f, 0.08f, 1f);
-            m_Frame.GetComponent<Renderer>().sharedMaterial = frameMat;
-            m_Frame.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            m_Frame.GetComponent<Renderer>().receiveShadows = false;
+            SetMaterialColor(frameMat, new Color(0.06f, 0.06f, 0.08f, 1f));
+            SetDoubleSided(frameMat);
+            frameRend.sharedMaterial = frameMat;
+            frameRend.shadowCastingMode = ShadowCastingMode.Off;
+            frameRend.receiveShadows = false;
 
             for (int eye = 0; eye < 2; eye++)
             {
-                var go = GameObject.CreatePrimitive(PrimitiveType.Quad);
-                go.name = eye == 0 ? "Left Eye Quad" : "Right Eye Quad";
+                var go = new GameObject(eye == 0 ? "Left Eye Screen" : "Right Eye Screen");
                 go.transform.SetParent(m_ScreenRoot.transform, false);
-                var rend = go.GetComponent<Renderer>();
-                rend.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                go.AddComponent<MeshFilter>().sharedMesh = m_ScreenMesh;
+                var rend = go.AddComponent<MeshRenderer>();
+                rend.shadowCastingMode = ShadowCastingMode.Off;
                 rend.receiveShadows = false;
                 m_EyeMaterials[eye] = new Material(unlit) { name = $"Flat Video {go.name}" };
+                SetDoubleSided(m_EyeMaterials[eye]);
                 rend.sharedMaterial = m_EyeMaterials[eye];
                 if (eye == 0)
                 {
+                    go.AddComponent<MeshCollider>().sharedMesh = m_ScreenMesh;
                     go.AddComponent<ClickRelay>().Clicked += () => ScreenClicked?.Invoke();
-                }
-                else
-                {
-                    var col = go.GetComponent<Collider>();
-                    if (col != null) Destroy(col);
                 }
                 go.SetActive(false);
                 m_Eyes[eye] = go;
@@ -107,9 +115,10 @@ namespace CardboardXR.Demos.FlatViewer
             m_Dome.transform.SetParent(transform, false);
             m_Dome.AddComponent<MeshFilter>().sharedMesh = m_DomeMesh;
             m_DomeMaterial = new Material(unlit) { name = "Flat Background Dome" };
+            SetDoubleSided(m_DomeMaterial);
             var domeRend = m_Dome.AddComponent<MeshRenderer>();
             domeRend.sharedMaterial = m_DomeMaterial;
-            domeRend.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            domeRend.shadowCastingMode = ShadowCastingMode.Off;
             domeRend.receiveShadows = false;
 
             // Invisible click surface behind everything so pinching the sky toggles controls too.
@@ -132,6 +141,8 @@ namespace CardboardXR.Demos.FlatViewer
             if (m_DomeMaterial != null) Destroy(m_DomeMaterial);
             if (m_DomeTexture != null) Destroy(m_DomeTexture);
             if (m_DomeMesh != null) Destroy(m_DomeMesh);
+            if (m_ScreenMesh != null) Destroy(m_ScreenMesh);
+            if (m_FrameMesh != null) Destroy(m_FrameMesh);
             if (m_Frame != null)
             {
                 var r = m_Frame.GetComponent<Renderer>();
@@ -185,9 +196,14 @@ namespace CardboardXR.Demos.FlatViewer
                 m_Eyes[eye].layer = !format.IsStereo ? 0
                     : (eye == 0 ? StereoRig.LeftEyeOnlyLayer : StereoRig.RightEyeOnlyLayer);
                 var rect = format.EyeRect(eye);
-                m_EyeMaterials[eye].mainTexture = texture;
+                SetMaterialTexture(m_EyeMaterials[eye], texture);
                 m_EyeMaterials[eye].mainTextureScale = rect.size;
                 m_EyeMaterials[eye].mainTextureOffset = rect.position;
+                if (m_EyeMaterials[eye].HasProperty(k_BaseMapId))
+                {
+                    m_EyeMaterials[eye].SetTextureScale(k_BaseMapId, rect.size);
+                    m_EyeMaterials[eye].SetTextureOffset(k_BaseMapId, rect.position);
+                }
             }
             ApplyScreenSize();
         }
@@ -240,7 +256,7 @@ namespace CardboardXR.Demos.FlatViewer
                     Destroy(m_DomeTexture);
                     m_DomeTexture = null;
                 }
-                m_DomeMaterial.mainTexture = null;
+                SetMaterialTexture(m_DomeMaterial, null);
                 return;
             }
 
@@ -254,35 +270,35 @@ namespace CardboardXR.Demos.FlatViewer
             switch (bg)
             {
                 case FlatBackground.Void:
-                    m_DomeMaterial.mainTexture = null;
-                    m_DomeMaterial.color = new Color(0.01f, 0.01f, 0.02f, 1f);
+                    SetMaterialTexture(m_DomeMaterial, null);
+                    SetMaterialColor(m_DomeMaterial, new Color(0.01f, 0.01f, 0.02f, 1f));
                     break;
                 case FlatBackground.Cinema:
                     m_DomeTexture = GenerateGradientTexture(
-                        new Color(0.05f, 0.05f, 0.08f),
-                        new Color(0.11f, 0.10f, 0.15f),
-                        new Color(0.04f, 0.03f, 0.06f),
+                        new Color(0.04f, 0.05f, 0.11f),
+                        new Color(0.14f, 0.11f, 0.22f),
+                        new Color(0.04f, 0.03f, 0.07f),
                         stars: false);
-                    m_DomeMaterial.mainTexture = m_DomeTexture;
-                    m_DomeMaterial.color = Color.white;
+                    SetMaterialTexture(m_DomeMaterial, m_DomeTexture);
+                    SetMaterialColor(m_DomeMaterial, Color.white);
                     break;
                 case FlatBackground.NightSky:
                     m_DomeTexture = GenerateGradientTexture(
-                        new Color(0.02f, 0.03f, 0.09f),
-                        new Color(0.06f, 0.09f, 0.20f),
-                        new Color(0.01f, 0.01f, 0.03f),
+                        new Color(0.02f, 0.04f, 0.14f),
+                        new Color(0.08f, 0.13f, 0.28f),
+                        new Color(0.01f, 0.02f, 0.05f),
                         stars: true);
-                    m_DomeMaterial.mainTexture = m_DomeTexture;
-                    m_DomeMaterial.color = Color.white;
+                    SetMaterialTexture(m_DomeMaterial, m_DomeTexture);
+                    SetMaterialColor(m_DomeMaterial, Color.white);
                     break;
                 case FlatBackground.Sunset:
                     m_DomeTexture = GenerateGradientTexture(
-                        new Color(0.13f, 0.12f, 0.30f),
-                        new Color(0.76f, 0.36f, 0.28f),
-                        new Color(0.10f, 0.06f, 0.10f),
+                        new Color(0.14f, 0.12f, 0.36f),
+                        new Color(0.88f, 0.42f, 0.26f),
+                        new Color(0.10f, 0.06f, 0.12f),
                         stars: false);
-                    m_DomeMaterial.mainTexture = m_DomeTexture;
-                    m_DomeMaterial.color = Color.white;
+                    SetMaterialTexture(m_DomeMaterial, m_DomeTexture);
+                    SetMaterialColor(m_DomeMaterial, Color.white);
                     break;
             }
         }
@@ -303,10 +319,34 @@ namespace CardboardXR.Demos.FlatViewer
             for (int eye = 0; eye < 2; eye++)
             {
                 if (m_Eyes[eye] != null)
-                    m_Eyes[eye].transform.localScale = new Vector3(width, height, 1f);
+                    m_Eyes[eye].transform.localScale = new Vector3(width, height, Mathf.Max(1f, m_Scale));
             }
             if (m_Frame != null)
-                m_Frame.transform.localScale = new Vector3(width + 0.08f, height + 0.08f, 1f);
+                m_Frame.transform.localScale = new Vector3(width + 0.08f, height + 0.08f, Mathf.Max(1f, m_Scale));
+        }
+
+        static void SetDoubleSided(Material mat)
+        {
+            if (mat != null && mat.HasProperty(k_CullId))
+                mat.SetInt(k_CullId, (int)CullMode.Off);
+        }
+
+        static void SetMaterialColor(Material mat, Color color)
+        {
+            if (mat == null)
+                return;
+            mat.color = color;
+            if (mat.HasProperty(k_BaseColorId))
+                mat.SetColor(k_BaseColorId, color);
+        }
+
+        static void SetMaterialTexture(Material mat, Texture tex)
+        {
+            if (mat == null)
+                return;
+            mat.mainTexture = tex;
+            if (mat.HasProperty(k_BaseMapId))
+                mat.SetTexture(k_BaseMapId, tex);
         }
 
         public static float ClampScale(float scale) => Mathf.Clamp(scale, k_MinScale, k_MaxScale);
@@ -331,8 +371,8 @@ namespace CardboardXR.Demos.FlatViewer
 
         static Texture2D GenerateGradientTexture(Color top, Color horizon, Color bottom, bool stars)
         {
-            const int w = 128;
-            const int h = 64;
+            const int w = 256;
+            const int h = 128;
             var tex = new Texture2D(w, h, TextureFormat.RGBA32, false)
             {
                 name = "Flat Background Gradient",
@@ -351,13 +391,59 @@ namespace CardboardXR.Demos.FlatViewer
                 {
                     var px = c;
                     if (stars && v > 0.48f && rng.NextDouble() > 0.992)
-                        px = Color.Lerp(px, Color.white, 0.85f);
+                        px = Color.Lerp(px, Color.white, 0.92f);
                     pixels[y * w + x] = px;
                 }
             }
             tex.SetPixels(pixels);
             tex.Apply(false, true);
             return tex;
+        }
+
+        // Unit cylindrical arc (x in [-0.5, 0.5], y in [-0.5, 0.5]) curving toward the viewer (-Z) at edges.
+        static Mesh BuildCurvedScreenMesh(string name, float bendDepth, int segments)
+        {
+            var mesh = new Mesh { name = name };
+            var verts = new Vector3[(segments + 1) * 2];
+            var uvs = new Vector2[verts.Length];
+            var tris = new int[segments * 6];
+
+            for (int s = 0; s <= segments; s++)
+            {
+                float u = s / (float)segments;
+                float x = u - 0.5f;
+                float t = x * 2f; // -1 at left edge, 0 at center, +1 at right edge
+                float z = -bendDepth * (t * t);
+
+                int bottomIdx = s * 2;
+                int topIdx = bottomIdx + 1;
+                verts[bottomIdx] = new Vector3(x, -0.5f, z);
+                verts[topIdx] = new Vector3(x, 0.5f, z);
+                uvs[bottomIdx] = new Vector2(u, 0f);
+                uvs[topIdx] = new Vector2(u, 1f);
+            }
+
+            int ti = 0;
+            for (int s = 0; s < segments; s++)
+            {
+                int bl = s * 2;
+                int tl = bl + 1;
+                int br = bl + 2;
+                int tr = bl + 3;
+                // Clockwise from viewer looking along +Z (front-facing).
+                tris[ti++] = bl;
+                tris[ti++] = tl;
+                tris[ti++] = br;
+                tris[ti++] = br;
+                tris[ti++] = tl;
+                tris[ti++] = tr;
+            }
+
+            mesh.vertices = verts;
+            mesh.uv = uvs;
+            mesh.triangles = tris;
+            mesh.RecalculateNormals();
+            return mesh;
         }
 
         static Mesh BuildInwardSphere(float radius, int rings, int segments)
@@ -391,13 +477,13 @@ namespace CardboardXR.Demos.FlatViewer
                 {
                     int a = r * (segments + 1) + s;
                     int b = a + segments + 1;
-                    // Inward-facing winding order
+                    // Inward-facing winding order (clockwise from origin in Unity left-handed coords).
                     tris[ti++] = a;
-                    tris[ti++] = a + 1;
                     tris[ti++] = b;
                     tris[ti++] = a + 1;
+                    tris[ti++] = a + 1;
+                    tris[ti++] = b;
                     tris[ti++] = b + 1;
-                    tris[ti++] = b;
                 }
             }
 

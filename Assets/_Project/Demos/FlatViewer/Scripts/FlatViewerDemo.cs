@@ -22,7 +22,7 @@ namespace CardboardXR.Demos.FlatViewer
         const float k_PanelDistance = 1.6f;
         const float k_SkipSeconds = 10f;
         const int k_EntriesPerPage = 5;
-        const float k_ScaleStep = 0.2f;
+        const float k_ScaleStep = 0.25f;
         const float k_DarkGlassOpacity = 0.72f;
         const float k_LightGlassOpacity = 0.82f;
 

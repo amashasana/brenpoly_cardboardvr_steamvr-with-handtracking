@@ -9,7 +9,7 @@ namespace CardboardXR.Demos.FlatViewer.Tests
         public void ClampScale_KeepsWithinBounds()
         {
             Assert.AreEqual(FlatScreen.k_MinScale, FlatScreen.ClampScale(0.1f));
-            Assert.AreEqual(FlatScreen.k_MaxScale, FlatScreen.ClampScale(5.0f));
+            Assert.AreEqual(FlatScreen.k_MaxScale, FlatScreen.ClampScale(6.5f));
             Assert.AreEqual(1.4f, FlatScreen.ClampScale(1.4f), 0.001f);
         }
 
