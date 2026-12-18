@@ -41,6 +41,8 @@ namespace CardboardXR.Demos.FlatViewer
         static readonly int k_ScreenLightPosId = Shader.PropertyToID("_ScreenLightPos");
         static readonly int k_ScreenLightColorId = Shader.PropertyToID("_ScreenLightColor");
         static readonly int k_ScreenLightIntensityId = Shader.PropertyToID("_ScreenLightIntensity");
+        static readonly int k_RayColorId = Shader.PropertyToID("_RayColor");
+        static readonly int k_RayIntensityId = Shader.PropertyToID("_Intensity");
         static readonly string[] k_VideoExtensions = { ".mp4", ".mov", ".m4v" };
 
         static GlobalEnvironment s_Instance;
@@ -56,6 +58,14 @@ namespace CardboardXR.Demos.FlatViewer
         Mesh m_SunsetSilhouette;
         Mesh m_OceanSilhouette;
         MeshFilter m_SilhouetteFilter;
+        GameObject m_RaysOverlay;
+        MeshFilter m_RaysFilter;
+        Material m_RaysMat;
+        Mesh m_CinemaRays;
+        Mesh m_ForestRays;
+        Mesh m_NightRays;
+        Mesh m_SunsetRays;
+        Mesh m_OceanRays;
         Material m_FloorMat;
         MeshFilter m_DomeFilter;
         bool m_OriginAnchored;
@@ -175,6 +185,25 @@ namespace CardboardXR.Demos.FlatViewer
                     sRend.shadowCastingMode = ShadowCastingMode.Off;
                     sRend.receiveShadows = false;
                     m_SilhouetteOverlay.SetActive(false);
+                }
+                var rayShader = Resources.Load<Shader>("VisionOS/Shaders/VolumetricLightRay")
+                                ?? Shader.Find("CardboardXR/VolumetricLightRay");
+                if (rayShader != null)
+                {
+                    m_CinemaRays = ProjectedSceneBuilder.BuildVolumetricLightRays(FlatBackground.FilmHall);
+                    m_ForestRays = ProjectedSceneBuilder.BuildVolumetricLightRays(FlatBackground.Rainforest);
+                    m_NightRays = ProjectedSceneBuilder.BuildVolumetricLightRays(FlatBackground.NightSky);
+                    m_SunsetRays = ProjectedSceneBuilder.BuildVolumetricLightRays(FlatBackground.Sunset);
+                    m_OceanRays = ProjectedSceneBuilder.BuildVolumetricLightRays(FlatBackground.Ocean);
+                    m_RaysOverlay = new GameObject("Volumetric Light Rays");
+                    m_RaysOverlay.transform.SetParent(transform, false);
+                    m_RaysFilter = m_RaysOverlay.AddComponent<MeshFilter>();
+                    m_RaysMat = new Material(rayShader) { name = "Volumetric Light Rays Mat" };
+                    var rRend = m_RaysOverlay.AddComponent<MeshRenderer>();
+                    rRend.sharedMaterial = m_RaysMat;
+                    rRend.shadowCastingMode = ShadowCastingMode.Off;
+                    rRend.receiveShadows = false;
+                    m_RaysOverlay.SetActive(false);
                 }
                 m_Dome = new GameObject("Global Environment Dome");
                 m_Dome.transform.SetParent(transform, false);
@@ -370,6 +399,12 @@ namespace CardboardXR.Demos.FlatViewer
             if (m_NightSilhouette != null) Destroy(m_NightSilhouette);
             if (m_SunsetSilhouette != null) Destroy(m_SunsetSilhouette);
             if (m_OceanSilhouette != null) Destroy(m_OceanSilhouette);
+            if (m_RaysMat != null) Destroy(m_RaysMat);
+            if (m_CinemaRays != null) Destroy(m_CinemaRays);
+            if (m_ForestRays != null) Destroy(m_ForestRays);
+            if (m_NightRays != null) Destroy(m_NightRays);
+            if (m_SunsetRays != null) Destroy(m_SunsetRays);
+            if (m_OceanRays != null) Destroy(m_OceanRays);
             if (s_Instance == this)
                 s_Instance = null;
         }
@@ -414,6 +449,10 @@ namespace CardboardXR.Demos.FlatViewer
                             m_DomeYaw = (m_DomeYaw + k_SkyDriftDegPerSec * Time.unscaledDeltaTime) % 360f;
                         m_Dome.transform.rotation = Quaternion.Euler(0f, m_DomeYaw, 0f);
                     }
+                    if (m_RaysOverlay != null)
+                        m_RaysOverlay.transform.rotation = m_Dome.transform.rotation;
+                    if (m_SilhouetteOverlay != null)
+                        m_SilhouetteOverlay.transform.rotation = m_Dome.transform.rotation;
                 }
                 else if (m_Dome != null && m_VideoActive)
                 {
@@ -618,6 +657,64 @@ namespace CardboardXR.Demos.FlatViewer
                     m_FloorMat.SetFloat(k_EffectIntensityId, fx);
                 if (m_FloorMat.HasProperty(k_OpacityId))
                     m_FloorMat.SetFloat(k_OpacityId, m_Immersion);
+            }
+            if (m_RaysOverlay != null && m_RaysFilter != null && m_RaysMat != null)
+            {
+                Mesh raysMesh = m_Background switch
+                {
+                    FlatBackground.FilmHall => m_CinemaRays,
+                    FlatBackground.Rainforest => m_ForestRays,
+                    FlatBackground.NightSky => m_NightRays,
+                    FlatBackground.Sunset => m_SunsetRays,
+                    FlatBackground.Ocean => m_OceanRays,
+                    _ => null,
+                };
+                bool showRays = isStaticHero && m_EffectsEnabled && m_Immersion > 0.05f && raysMesh != null;
+                if (raysMesh != null && m_RaysFilter.sharedMesh != raysMesh)
+                    m_RaysFilter.sharedMesh = raysMesh;
+                m_RaysOverlay.SetActive(showRays);
+                if (showRays)
+                {
+                    Color rayColor;
+                    float rayIntensity;
+                    switch (m_Background)
+                    {
+                        case FlatBackground.Rainforest:
+                            rayColor = new Color(1.00f, 0.94f, 0.72f, 1f);
+                            rayIntensity = 0.24f;
+                            break;
+                        case FlatBackground.Ocean:
+                            rayColor = new Color(1.00f, 0.90f, 0.68f, 1f);
+                            rayIntensity = 0.20f;
+                            break;
+                        case FlatBackground.Sunset:
+                            rayColor = new Color(1.00f, 0.58f, 0.28f, 1f);
+                            rayIntensity = 0.24f;
+                            break;
+                        case FlatBackground.FilmHall:
+                            rayColor = new Color(0.86f, 0.90f, 1.00f, 1f);
+                            rayIntensity = 0.16f;
+                            break;
+                        case FlatBackground.NightSky:
+                            rayColor = new Color(0.48f, 0.62f, 1.00f, 1f);
+                            rayIntensity = 0.14f;
+                            break;
+                        default:
+                            rayColor = Color.white;
+                            rayIntensity = 0f;
+                            break;
+                    }
+                    float dimScale = Mathf.Lerp(1.0f, 0.35f, Mathf.Clamp01(m_Dim));
+                    var fs = FindFirstObjectByType<FlatScreen>();
+                    float screenDist = fs != null ? fs.Distance : FlatScreen.k_DefaultDistance;
+                    float distFade = Mathf.Lerp(1.0f, 0.35f, Mathf.InverseLerp(4.5f, FlatScreen.k_MaxDistance, screenDist));
+                    if (m_RaysMat.HasProperty(k_RayColorId))
+                        m_RaysMat.SetColor(k_RayColorId, rayColor);
+                    if (m_RaysMat.HasProperty(k_RayIntensityId))
+                        m_RaysMat.SetFloat(k_RayIntensityId, rayIntensity * dimScale * distFade);
+                    if (m_RaysMat.HasProperty(k_OpacityId))
+                        m_RaysMat.SetFloat(k_OpacityId, m_Immersion);
+                }
             }
         }
 
@@ -836,6 +933,7 @@ namespace CardboardXR.Demos.FlatViewer
         {
             m_Dim = Mathf.Clamp01(dim);
             ApplyTint();
+            ApplyShaderState();
             SavePrefs();
             Changed?.Invoke();
         }
@@ -848,7 +946,6 @@ namespace CardboardXR.Demos.FlatViewer
                 m_EffectsEnabled = false;
                 m_PendingZenApply = false;
                 RestoreCoreState();
-                ApplyShaderState();
             }
             bool immShowDome = (m_VideoActive || m_Background != FlatBackground.Passthrough) && m_Immersion > 0.02f;
             if (m_Dome != null)
@@ -859,6 +956,7 @@ namespace CardboardXR.Demos.FlatViewer
                 && (m_VideoActive || m_Background != FlatBackground.Passthrough))
                 CoreServices.Instance.Passthrough.Choose(m_Immersion < 0.98f);
             ApplyTint();
+            ApplyShaderState();
             UpdateSceneParticles();
             SavePrefs();
             Changed?.Invoke();

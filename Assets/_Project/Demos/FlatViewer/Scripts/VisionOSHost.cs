@@ -47,6 +47,8 @@ namespace CardboardXR.Demos.FlatViewer
         M3Slider m_CcDim;
         M3Slider m_CcVolume;
         M3Slider m_CcBrightness;
+        M3Slider m_CcDepth;
+        TMP_Text m_CcDepthVal;
         M3Button m_CcHandsBtn;
         M3Button m_CcAmbBtn;
         M3Button m_CcFxBtn;
@@ -442,11 +444,11 @@ namespace CardboardXR.Demos.FlatViewer
 
         void BuildControlCenter()
         {
-            m_CcPanel = WorldUi.Panel("Control Center", transform, new Vector2(560f, 524f), 1.65f);
-            M3.Icon("TuneIcon", m_CcPanel, "tune", 24f, new Vector2(-240f, 224f), M3Theme.Primary);
-            M3.Text("Title", m_CcPanel, "Control Center", M3Theme.Type.TitleLarge, new Vector2(-80f, 224f), new Vector2(260f, 32f), alignment: TextAlignmentOptions.Left);
-            m_CcThermal = M3.Text("Thermal", m_CcPanel, "Cool", M3Theme.Type.BodyMedium, new Vector2(146f, 224f), new Vector2(110f, 24f), M3Theme.OnSurfaceVariant, TextAlignmentOptions.Right);
-            M3.IconButton("Close", m_CcPanel, "close", M3Button.Variant.Text, new Vector2(246f, 224f), () =>
+            m_CcPanel = WorldUi.Panel("Control Center", transform, new Vector2(560f, 584f), 1.65f);
+            M3.Icon("TuneIcon", m_CcPanel, "tune", 24f, new Vector2(-240f, 254f), M3Theme.Primary);
+            M3.Text("Title", m_CcPanel, "Control Center", M3Theme.Type.TitleLarge, new Vector2(-80f, 254f), new Vector2(260f, 32f), alignment: TextAlignmentOptions.Left);
+            m_CcThermal = M3.Text("Thermal", m_CcPanel, "Cool", M3Theme.Type.BodyMedium, new Vector2(146f, 254f), new Vector2(110f, 24f), M3Theme.OnSurfaceVariant, TextAlignmentOptions.Right);
+            M3.IconButton("Close", m_CcPanel, "close", M3Button.Variant.Text, new Vector2(246f, 254f), () =>
             {
                 UiSoundBank.PlayClose();
                 m_CcPanel.gameObject.SetActive(false);
@@ -454,7 +456,7 @@ namespace CardboardXR.Demos.FlatViewer
             });
 
             // Quick actions row
-            M3.Button("Recenter", m_CcPanel, "Recenter", M3Button.Variant.Tonal, new Vector2(-192f, 160f), () =>
+            M3.Button("Recenter", m_CcPanel, "Recenter", M3Button.Variant.Tonal, new Vector2(-192f, 190f), () =>
             {
                 var flatScreen = FindFirstObjectByType<FlatScreen>();
                 var head = CoreServices.Instance != null ? CoreServices.Instance.Head : null;
@@ -462,39 +464,51 @@ namespace CardboardXR.Demos.FlatViewer
                 m_Env?.RecenterProjectionOrigin();
                 PlacePanelAhead(m_CcPanel, 1.65f);
             }, "center_focus_strong", 130f);
-            m_CcHandsBtn = M3.Button("Hands", m_CcPanel, "Hands", M3Button.Variant.Tonal, new Vector2(-56f, 160f), () =>
+            m_CcHandsBtn = M3.Button("Hands", m_CcPanel, "Hands", M3Button.Variant.Tonal, new Vector2(-56f, 190f), () =>
             {
                 CoreServices.Instance?.ToggleHands();
                 RefreshUi();
             }, width: 114f);
-            m_CcAmbBtn = M3.Button("Amb", m_CcPanel, "Sound", M3Button.Variant.Tonal, new Vector2(68f, 160f), () => m_Env.SetAmbienceEnabled(!m_Env.AmbienceEnabled), width: 114f);
-            m_CcFxBtn = M3.Button("Fx", m_CcPanel, "Effects", M3Button.Variant.Tonal, new Vector2(192f, 160f), () => m_Env.SetEffectsEnabled(!m_Env.EffectsEnabled), width: 118f);
+            m_CcAmbBtn = M3.Button("Amb", m_CcPanel, "Sound", M3Button.Variant.Tonal, new Vector2(68f, 190f), () => m_Env.SetAmbienceEnabled(!m_Env.AmbienceEnabled), width: 114f);
+            m_CcFxBtn = M3.Button("Fx", m_CcPanel, "Effects", M3Button.Variant.Tonal, new Vector2(192f, 190f), () => m_Env.SetEffectsEnabled(!m_Env.EffectsEnabled), width: 118f);
 
             // Scene row
-            M3.IconButton("PrevBg", m_CcPanel, "chevron_left", M3Button.Variant.Tonal, new Vector2(-224f, 96f), () => m_Env.CycleBackground(-1));
-            m_CcEnvName = M3.Text("BgName", m_CcPanel, "Ocean", M3Theme.Type.TitleMedium, new Vector2(0f, 96f), new Vector2(360f, 28f));
-            M3.IconButton("NextBg", m_CcPanel, "chevron_right", M3Button.Variant.Tonal, new Vector2(224f, 96f), () => m_Env.CycleBackground(1));
+            M3.IconButton("PrevBg", m_CcPanel, "chevron_left", M3Button.Variant.Tonal, new Vector2(-224f, 126f), () => m_Env.CycleBackground(-1));
+            m_CcEnvName = M3.Text("BgName", m_CcPanel, "Ocean", M3Theme.Type.TitleMedium, new Vector2(0f, 126f), new Vector2(360f, 28f));
+            M3.IconButton("NextBg", m_CcPanel, "chevron_right", M3Button.Variant.Tonal, new Vector2(224f, 126f), () => m_Env.CycleBackground(1));
 
             // Audio & sharpness row: Render Scale, Spatial 3D Audio, Swap L/R
-            m_CcScaleBtn = M3.Button("Scale", m_CcPanel, "Scale 1.0x", M3Button.Variant.Tonal, new Vector2(-176f, 36f), CycleRenderScale, width: 162f);
-            m_CcSpatialBtn = M3.Button("Spatial", m_CcPanel, "Spatial On", M3Button.Variant.Tonal, new Vector2(0f, 36f), () => { UiSoundBank.SpatialAudio = !UiSoundBank.SpatialAudio; RefreshUi(); }, width: 162f);
-            m_CcSwapLrBtn = M3.Button("SwapLR", m_CcPanel, "L/R Normal", M3Button.Variant.Tonal, new Vector2(176f, 36f), () => { UiSoundBank.SwapAudioLR = !UiSoundBank.SwapAudioLR; RefreshUi(); }, width: 162f);
+            m_CcScaleBtn = M3.Button("Scale", m_CcPanel, "Scale 1.0x", M3Button.Variant.Tonal, new Vector2(-176f, 66f), CycleRenderScale, width: 162f);
+            m_CcSpatialBtn = M3.Button("Spatial", m_CcPanel, "Spatial On", M3Button.Variant.Tonal, new Vector2(0f, 66f), () => { UiSoundBank.SpatialAudio = !UiSoundBank.SpatialAudio; RefreshUi(); }, width: 162f);
+            m_CcSwapLrBtn = M3.Button("SwapLR", m_CcPanel, "L/R Normal", M3Button.Variant.Tonal, new Vector2(176f, 66f), () => { UiSoundBank.SwapAudioLR = !UiSoundBank.SwapAudioLR; RefreshUi(); }, width: 162f);
 
-            // Sliders: Immersion, Dim, Volume, Brightness
-            M3.Text("ImmLbl", m_CcPanel, "Immerse", M3Theme.Type.BodyMedium, new Vector2(-216f, -28f), new Vector2(88f, 24f), M3Theme.OnSurfaceVariant, TextAlignmentOptions.Left);
-            m_CcImmersion = M3.Slider("CcImm", m_CcPanel, new Vector2(38f, -28f), 392f);
+            // Sliders: Depth (true 3D distance), Immersion, Dim, Volume, Brightness
+            M3.Text("DepthLbl", m_CcPanel, "Depth", M3Theme.Type.BodyMedium, new Vector2(-216f, 2f), new Vector2(88f, 24f), M3Theme.OnSurfaceVariant, TextAlignmentOptions.Left);
+            m_CcDepth = M3.Slider("CcDepth", m_CcPanel, new Vector2(8f, 2f), 328f);
+            m_CcDepth.Clicked += v =>
+            {
+                float d = Mathf.Lerp(FlatScreen.k_MinDistance, FlatScreen.k_MaxDistance, v);
+                var fs = FindFirstObjectByType<FlatScreen>();
+                if (fs != null) fs.SetDistance(d);
+                else { PlayerPrefs.SetFloat(FlatScreen.k_PrefDistance, d); PlayerPrefs.Save(); }
+                if (m_CcDepthVal != null) m_CcDepthVal.text = $"{d:0.0}m";
+            };
+            m_CcDepthVal = M3.Text("DepthVal", m_CcPanel, $"{FlatScreen.k_DefaultDistance:0.0}m", M3Theme.Type.BodyMedium, new Vector2(218f, 2f), new Vector2(76f, 24f), M3Theme.OnSurfaceVariant, TextAlignmentOptions.Right);
+
+            M3.Text("ImmLbl", m_CcPanel, "Immerse", M3Theme.Type.BodyMedium, new Vector2(-216f, -58f), new Vector2(88f, 24f), M3Theme.OnSurfaceVariant, TextAlignmentOptions.Left);
+            m_CcImmersion = M3.Slider("CcImm", m_CcPanel, new Vector2(38f, -58f), 392f);
             m_CcImmersion.Clicked += v => m_Env.SetImmersion(v);
 
-            M3.Text("DimLbl", m_CcPanel, "Dim", M3Theme.Type.BodyMedium, new Vector2(-216f, -88f), new Vector2(88f, 24f), M3Theme.OnSurfaceVariant, TextAlignmentOptions.Left);
-            m_CcDim = M3.Slider("CcDim", m_CcPanel, new Vector2(38f, -88f), 392f);
+            M3.Text("DimLbl", m_CcPanel, "Dim", M3Theme.Type.BodyMedium, new Vector2(-216f, -118f), new Vector2(88f, 24f), M3Theme.OnSurfaceVariant, TextAlignmentOptions.Left);
+            m_CcDim = M3.Slider("CcDim", m_CcPanel, new Vector2(38f, -118f), 392f);
             m_CcDim.Clicked += v => m_Env.SetDim(v);
 
-            M3.Text("VolLbl", m_CcPanel, "Volume", M3Theme.Type.BodyMedium, new Vector2(-216f, -148f), new Vector2(88f, 24f), M3Theme.OnSurfaceVariant, TextAlignmentOptions.Left);
-            m_CcVolume = M3.Slider("CcVol", m_CcPanel, new Vector2(38f, -148f), 392f);
+            M3.Text("VolLbl", m_CcPanel, "Volume", M3Theme.Type.BodyMedium, new Vector2(-216f, -178f), new Vector2(88f, 24f), M3Theme.OnSurfaceVariant, TextAlignmentOptions.Left);
+            m_CcVolume = M3.Slider("CcVol", m_CcPanel, new Vector2(38f, -178f), 392f);
             m_CcVolume.Clicked += v => UiSoundBank.MasterVolume = v;
 
-            M3.Text("BrtLbl", m_CcPanel, "Bright", M3Theme.Type.BodyMedium, new Vector2(-216f, -208f), new Vector2(88f, 24f), M3Theme.OnSurfaceVariant, TextAlignmentOptions.Left);
-            m_CcBrightness = M3.Slider("CcBrt", m_CcPanel, new Vector2(38f, -208f), 392f);
+            M3.Text("BrtLbl", m_CcPanel, "Bright", M3Theme.Type.BodyMedium, new Vector2(-216f, -238f), new Vector2(88f, 24f), M3Theme.OnSurfaceVariant, TextAlignmentOptions.Left);
+            m_CcBrightness = M3.Slider("CcBrt", m_CcPanel, new Vector2(38f, -238f), 392f);
             m_CcBrightness.Clicked += v => m_Env.SetBrightness(Mathf.Lerp(0.35f, 1.0f, v));
 
             WindowGrabBar.AttachToPanel(m_CcPanel, 1.65f);
@@ -557,6 +571,16 @@ namespace CardboardXR.Demos.FlatViewer
                 m_CcSwapLrBtn.Selected = sw;
             }
             if (m_CcThermal != null && m_Thermal != null) m_CcThermal.text = ThermalGovernor.StateLabel(m_Thermal.Level);
+            if (m_CcDepth != null)
+            {
+                var fs = FindFirstObjectByType<FlatScreen>();
+                float dist = fs != null ? fs.Distance : FlatScreen.ClampDistance(PlayerPrefs.GetFloat(FlatScreen.k_PrefDistance, FlatScreen.k_DefaultDistance));
+                float normD = Mathf.InverseLerp(FlatScreen.k_MinDistance, FlatScreen.k_MaxDistance, dist);
+                if (Mathf.Abs(m_CcDepth.Value - normD) > 0.001f)
+                    m_CcDepth.Value = normD;
+                if (m_CcDepthVal != null)
+                    m_CcDepthVal.text = $"{dist:0.0}m";
+            }
             if (m_CcImmersion != null && Mathf.Abs(m_CcImmersion.Value - m_Env.Immersion) > 0.001f)
                 m_CcImmersion.Value = m_Env.Immersion;
             if (m_CcDim != null && Mathf.Abs(m_CcDim.Value - m_Env.Dim) > 0.001f)

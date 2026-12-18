@@ -27,6 +27,9 @@ namespace CardboardXR.Demos.FlatViewer
     {
         public const int k_BackgroundCount = 7;
         public const float k_DefaultDistance = 3.5f;
+        public const float k_MinDistance = 1.8f;
+        public const float k_MaxDistance = 12.0f;
+        public const string k_PrefDistance = "FlatViewer.Distance";
         public const float k_DefaultHeightMeters = 1.65f;
         public const float k_MinScale = 0.5f;
         public const float k_MaxScale = 5.0f;
@@ -75,6 +78,7 @@ namespace CardboardXR.Demos.FlatViewer
 
         float m_Aspect = 16f / 9f;
         float m_Scale = 1.0f;
+        float m_Distance = k_DefaultDistance;
         float m_Curvature = k_DefaultCurvature;
         float m_EnvironmentDim;
         float m_YawDeg;
@@ -319,6 +323,22 @@ namespace CardboardXR.Demos.FlatViewer
 
         public void AdjustScale(float delta) => SetScale(m_Scale + delta);
 
+        public float Distance => m_Distance;
+
+        public static float ClampDistance(float distance) => Mathf.Clamp(distance, k_MinDistance, k_MaxDistance);
+
+        public void SetDistance(float distance)
+        {
+            m_Distance = ClampDistance(distance);
+            var core = CoreServices.Instance;
+            if (core != null && core.Head != null)
+                PlaceScreen(core.Head.position);
+            RebuildScreenGeometry();
+            SaveEnvironmentPrefs();
+        }
+
+        public void NudgeDistance(float delta) => SetDistance(m_Distance + delta);
+
         public void SetCurvature(float curvature)
         {
             m_Curvature = ClampCurvature(curvature);
@@ -351,6 +371,8 @@ namespace CardboardXR.Demos.FlatViewer
                 m_Background = ClampBackgroundIndex(PlayerPrefs.GetInt(k_PrefBackground, (int)FlatBackground.Ocean));
             if (PlayerPrefs.HasKey(k_PrefDim))
                 m_EnvironmentDim = ClampDim(PlayerPrefs.GetFloat(k_PrefDim, 0f));
+            if (PlayerPrefs.HasKey(k_PrefDistance))
+                m_Distance = ClampDistance(PlayerPrefs.GetFloat(k_PrefDistance, k_DefaultDistance));
             m_PrefsLoaded = true;
         }
 
@@ -360,6 +382,7 @@ namespace CardboardXR.Demos.FlatViewer
                 return;
             PlayerPrefs.SetInt(k_PrefBackground, (int)m_Background);
             PlayerPrefs.SetFloat(k_PrefDim, m_EnvironmentDim);
+            PlayerPrefs.SetFloat(k_PrefDistance, m_Distance);
             PlayerPrefs.Save();
         }
 
@@ -470,7 +493,7 @@ namespace CardboardXR.Demos.FlatViewer
             if (m_ScreenRoot == null)
                 return;
             var dir = DirectionFromAngles(m_YawDeg, m_PitchDeg);
-            var pos = headPos + dir * k_DefaultDistance;
+            var pos = headPos + dir * m_Distance;
             m_ScreenRoot.transform.SetPositionAndRotation(pos, Quaternion.LookRotation(pos - headPos, Vector3.up));
         }
 
@@ -481,7 +504,7 @@ namespace CardboardXR.Demos.FlatViewer
 
             float height = k_DefaultHeightMeters * m_Scale;
             float width = height * m_Aspect;
-            float arcAngleRad = EffectiveArcAngleRad(width, m_Curvature, k_DefaultDistance);
+            float arcAngleRad = EffectiveArcAngleRad(width, m_Curvature, m_Distance);
 
             var oldScreen = m_ScreenMesh;
             var oldFrame = m_FrameMesh;

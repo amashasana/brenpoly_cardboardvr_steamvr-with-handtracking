@@ -217,5 +217,118 @@ namespace CardboardXR.Demos.FlatViewer
             tris.Add(i); tris.Add(i + 2); tris.Add(i + 1);
             tris.Add(i); tris.Add(i + 3); tris.Add(i + 2);
         }
+
+        /// <summary>
+        /// Builds real 3D tapered volumetric light-cone meshes cast directly from each scene's
+        /// visually verified sun, canopy opening, projector booth, or Milky Way core.
+        /// </summary>
+        public static Mesh BuildVolumetricLightRays(FlatBackground bg)
+        {
+            var verts = new List<Vector3>();
+            var norms = new List<Vector3>();
+            var uvs = new List<Vector2>();
+            var tris = new List<int>();
+
+            switch (bg)
+            {
+                case FlatBackground.Rainforest:
+                    // 6 diagonal sunbeams streaming from canopy opening (az +78, el +58) down through tree ring.
+                    AddLightCone(verts, norms, uvs, tris, SphereDir(78f, 58f) * 14.5f, new Vector3(0.2f, -1.6f, 1.5f), 0.55f, 2.3f);
+                    AddLightCone(verts, norms, uvs, tris, SphereDir(70f, 54f) * 14.0f, new Vector3(-2.4f, -1.6f, 2.2f), 0.45f, 1.9f);
+                    AddLightCone(verts, norms, uvs, tris, SphereDir(86f, 60f) * 14.8f, new Vector3(2.8f, -1.6f, -0.5f), 0.48f, 2.1f);
+                    AddLightCone(verts, norms, uvs, tris, SphereDir(64f, 50f) * 13.8f, new Vector3(-3.8f, -1.5f, 4.0f), 0.40f, 1.7f);
+                    AddLightCone(verts, norms, uvs, tris, SphereDir(94f, 56f) * 14.5f, new Vector3(1.5f, -1.5f, -3.2f), 0.42f, 1.8f);
+                    AddLightCone(verts, norms, uvs, tris, SphereDir(76f, 64f) * 15.0f, new Vector3(-0.6f, -1.6f, -1.2f), 0.50f, 2.0f);
+                    break;
+
+                case FlatBackground.Ocean:
+                    // 4 wide soft coastal sunbeams slanting from horizon sun disc (az +35, el +2.5).
+                    Vector3 oceanSun = SphereDir(35f, 4.5f) * 19.0f;
+                    AddLightCone(verts, norms, uvs, tris, oceanSun, PolarXZ(20f, 4.5f, 3.8f), 0.7f, 4.2f);
+                    AddLightCone(verts, norms, uvs, tris, oceanSun, PolarXZ(35f, 4.0f, 1.2f), 0.8f, 4.8f);
+                    AddLightCone(verts, norms, uvs, tris, oceanSun, PolarXZ(50f, 4.5f, 3.4f), 0.7f, 4.0f);
+                    AddLightCone(verts, norms, uvs, tris, oceanSun, PolarXZ(35f, 3.5f, -1.4f), 0.6f, 3.6f);
+                    break;
+
+                case FlatBackground.Sunset:
+                    // 5 warm amber crepuscular rays fanning from setting sun core (az +60, el +4.0).
+                    Vector3 sunsetSun = SphereDir(60f, 5.5f) * 19.0f;
+                    AddLightCone(verts, norms, uvs, tris, sunsetSun, PolarXZ(38f, 5.0f, 4.2f), 0.7f, 4.4f);
+                    AddLightCone(verts, norms, uvs, tris, sunsetSun, PolarXZ(50f, 4.8f, 2.5f), 0.75f, 4.6f);
+                    AddLightCone(verts, norms, uvs, tris, sunsetSun, PolarXZ(60f, 4.2f, 0.8f), 0.85f, 5.0f);
+                    AddLightCone(verts, norms, uvs, tris, sunsetSun, PolarXZ(72f, 4.8f, 2.8f), 0.75f, 4.5f);
+                    AddLightCone(verts, norms, uvs, tris, sunsetSun, PolarXZ(85f, 5.0f, 4.0f), 0.65f, 4.0f);
+                    break;
+
+                case FlatBackground.FilmHall:
+                    // Real projector beam from rear booth windows (az -95, el +22) across auditorium to screen (az +92, el +8).
+                    Vector3 projSrc = SphereDir(-95f, 22f) * 8.4f;
+                    Vector3 screenDst = SphereDir(92f, 8f) * 9.8f;
+                    AddLightCone(verts, norms, uvs, tris, projSrc, screenDst, 0.28f, 3.4f);
+                    break;
+
+                case FlatBackground.NightSky:
+                    // 3 soft indigo atmospheric glow shafts from Milky Way core (az +46, el +62).
+                    AddLightCone(verts, norms, uvs, tris, SphereDir(46f, 62f) * 17.5f, new Vector3(0.0f, -1.6f, 0.5f), 1.1f, 4.8f);
+                    AddLightCone(verts, norms, uvs, tris, SphereDir(22f, 52f) * 17.0f, new Vector3(-4.0f, -1.5f, 3.5f), 0.9f, 4.0f);
+                    AddLightCone(verts, norms, uvs, tris, SphereDir(72f, 54f) * 17.0f, new Vector3(4.5f, -1.5f, -1.0f), 0.9f, 4.2f);
+                    break;
+
+                default:
+                    return null;
+            }
+
+            if (verts.Count == 0)
+                return null;
+
+            var mesh = new Mesh { name = $"Volumetric Light Rays {bg}" };
+            mesh.SetVertices(verts);
+            mesh.SetNormals(norms);
+            mesh.SetUVs(0, uvs);
+            mesh.SetTriangles(tris, 0);
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        static Vector3 SphereDir(float azDeg, float elDeg)
+        {
+            float az = azDeg * Mathf.Deg2Rad;
+            float el = elDeg * Mathf.Deg2Rad;
+            float cosE = Mathf.Cos(el);
+            return new Vector3(Mathf.Sin(az) * cosE, Mathf.Sin(el), Mathf.Cos(az) * cosE);
+        }
+
+        static void AddLightCone(List<Vector3> verts, List<Vector3> norms, List<Vector2> uvs, List<int> tris,
+            Vector3 start, Vector3 end, float rStart, float rEnd, int sides = 10)
+        {
+            Vector3 axis = end - start;
+            if (axis.sqrMagnitude < 0.01f)
+                return;
+            Vector3 fwd = axis.normalized;
+            Vector3 refUp = Mathf.Abs(Vector3.Dot(fwd, Vector3.up)) > 0.9f ? Vector3.right : Vector3.up;
+            Vector3 right = Vector3.Cross(refUp, fwd).normalized;
+            Vector3 up = Vector3.Cross(fwd, right).normalized;
+
+            int baseIdx = verts.Count;
+            for (int s = 0; s <= sides; s++)
+            {
+                float u = s / (float)sides;
+                float a = u * Mathf.PI * 2f;
+                Vector3 radial = right * Mathf.Cos(a) + up * Mathf.Sin(a);
+                verts.Add(start + radial * rStart);
+                norms.Add(radial);
+                uvs.Add(new Vector2(u, 0f));
+
+                verts.Add(end + radial * rEnd);
+                norms.Add(radial);
+                uvs.Add(new Vector2(u, 1f));
+            }
+            for (int s = 0; s < sides; s++)
+            {
+                int i = baseIdx + s * 2;
+                tris.Add(i); tris.Add(i + 1); tris.Add(i + 2);
+                tris.Add(i + 2); tris.Add(i + 1); tris.Add(i + 3);
+            }
+        }
     }
 }
