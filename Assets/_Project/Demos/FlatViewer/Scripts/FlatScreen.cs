@@ -21,7 +21,7 @@ namespace CardboardXR.Demos.FlatViewer
     /// <summary>
     /// Floating circular-arc cinema screen with adjustable curvature (Flat to Full Wrap around the
     /// viewer's head), resize up to 5.0x, gaze-driven move, optional stereo SBS/TB support, and
-    /// 9 selectable environments backed by seamless 4096x2048 equirectangular panoramas.
+    /// 7 selectable environments backed by seamless 4096x2048 equirectangular panoramas.
     /// </summary>
     public class FlatScreen : MonoBehaviour
     {
@@ -113,7 +113,7 @@ namespace CardboardXR.Demos.FlatViewer
             m_ScreenAudio = m_ScreenRoot.AddComponent<AudioSource>();
             m_ScreenAudio.playOnAwake = false;
             m_ScreenAudio.loop = false;
-            m_ScreenAudio.spatialBlend = 1.0f;
+            m_ScreenAudio.spatialBlend = UiSoundBank.SpatialAudio ? 1.0f : 0.0f;
             m_ScreenAudio.rolloffMode = AudioRolloffMode.Linear;
             m_ScreenAudio.minDistance = 1.0f;
             m_ScreenAudio.maxDistance = 24.0f;
@@ -256,6 +256,12 @@ namespace CardboardXR.Demos.FlatViewer
                     m_Dome.SetActive(useLocalDome);
                 if (useLocalDome)
                     m_Dome.transform.SetPositionAndRotation(core.Head.position, Quaternion.identity);
+            }
+            if (m_ScreenAudio != null)
+            {
+                float wantBlend = UiSoundBank.SpatialAudio ? 1.0f : 0.0f;
+                if (Mathf.Abs(m_ScreenAudio.spatialBlend - wantBlend) > 0.01f)
+                    m_ScreenAudio.spatialBlend = wantBlend;
             }
             if (m_ClickBackdrop != null)
                 m_ClickBackdrop.transform.SetPositionAndRotation(core.Head.position, Quaternion.identity);

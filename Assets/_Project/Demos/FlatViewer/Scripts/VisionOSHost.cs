@@ -50,6 +50,13 @@ namespace CardboardXR.Demos.FlatViewer
         M3Button m_CcHandsBtn;
         M3Button m_CcAmbBtn;
         M3Button m_CcFxBtn;
+        M3Button m_CcScaleBtn;
+        M3Button m_CcSpatialBtn;
+        M3Button m_CcSwapLrBtn;
+        bool m_HasSavedModalMono;
+        bool m_SavedModalMono;
+        float m_RenderScale = 1.0f;
+        const string k_PrefRenderScale = "VisionOS.RenderScale";
 
         public static VisionOSHost Instance => s_Instance;
 
@@ -83,8 +90,10 @@ namespace CardboardXR.Demos.FlatViewer
             SettingsPanelHub.OpenRequested += OpenControlCenter;
 
             BuildScenesPanel();
+            m_RenderScale = Mathf.Clamp(PlayerPrefs.GetFloat(k_PrefRenderScale, 1.0f), 1.0f, 1.5f);
             BuildControlCenter();
             BindToolbarButtons();
+            ApplyRenderScale(m_RenderScale, save: false);
             RefreshUi();
         }
 
@@ -246,12 +255,66 @@ namespace CardboardXR.Demos.FlatViewer
             panel.SetPositionAndRotation(pos, Quaternion.LookRotation(pos - head.position, Vector3.up));
         }
 
+        void EnterModalMono()
+        {
+            var rig = CoreServices.Instance != null ? CoreServices.Instance.Rig : null;
+            if (rig == null || m_HasSavedModalMono)
+                return;
+            m_SavedModalMono = rig.IsMono;
+            m_HasSavedModalMono = true;
+            if (!rig.IsMono)
+                rig.SetMono(true);
+        }
+
+        void ExitModalMono()
+        {
+            var rig = CoreServices.Instance != null ? CoreServices.Instance.Rig : null;
+            if (!m_HasSavedModalMono)
+                return;
+            m_HasSavedModalMono = false;
+            if (rig != null && rig.IsMono != m_SavedModalMono)
+                rig.SetMono(m_SavedModalMono);
+        }
+
+        void CycleRenderScale()
+        {
+            float next = m_RenderScale < 1.15f ? 1.25f : (m_RenderScale < 1.4f ? 1.5f : 1.0f);
+            ApplyRenderScale(next, save: true);
+            RefreshUi();
+        }
+
+        void ApplyRenderScale(float scale, bool save)
+        {
+            m_RenderScale = Mathf.Clamp(scale, 1.0f, 1.5f);
+            if (save)
+            {
+                PlayerPrefs.SetFloat(k_PrefRenderScale, m_RenderScale);
+                PlayerPrefs.Save();
+            }
+            var rig = CoreServices.Instance != null ? CoreServices.Instance.Rig : null;
+            if (rig == null)
+                return;
+            var field = rig.GetType().GetField("m_RenderScale", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            if (field != null)
+            {
+                float cur = (float)field.GetValue(rig);
+                if (Mathf.Abs(cur - m_RenderScale) > 0.01f)
+                {
+                    field.SetValue(rig, m_RenderScale);
+                    var rebuild = rig.GetType().GetMethod("Rebuild", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+                    rebuild?.Invoke(rig, null);
+                }
+            }
+        }
+
         void PickCustomVideoEnvironment()
         {
             if (m_Picker == null)
                 return;
+            EnterModalMono();
             m_Picker.Pick(path =>
             {
+                ExitModalMono();
                 if (string.IsNullOrEmpty(path))
                     return;
                 string target = path;
@@ -294,6 +357,7 @@ namespace CardboardXR.Demos.FlatViewer
         {
             if (m_UrlKeyboard != null)
                 m_UrlKeyboard.active = false;
+            EnterModalMono();
             m_UrlKeyboard = TouchScreenKeyboard.Open(
                 "https://",
                 TouchScreenKeyboardType.URL,
@@ -312,6 +376,7 @@ namespace CardboardXR.Demos.FlatViewer
             {
                 var url = m_UrlKeyboard.text?.Trim();
                 m_UrlKeyboard = null;
+                ExitModalMono();
                 if (!string.IsNullOrEmpty(url) && url != "https://")
                     m_Env.LoadVideoEnvironment(url);
             }
@@ -319,6 +384,7 @@ namespace CardboardXR.Demos.FlatViewer
                      || m_UrlKeyboard.status == TouchScreenKeyboard.Status.LostFocus)
             {
                 m_UrlKeyboard = null;
+                ExitModalMono();
             }
         }
 
@@ -376,11 +442,11 @@ namespace CardboardXR.Demos.FlatViewer
 
         void BuildControlCenter()
         {
-            m_CcPanel = WorldUi.Panel("Control Center", transform, new Vector2(560f, 448f), 1.65f);
-            M3.Icon("TuneIcon", m_CcPanel, "tune", 24f, new Vector2(-240f, 186f), M3Theme.Primary);
-            M3.Text("Title", m_CcPanel, "Control Center", M3Theme.Type.TitleLarge, new Vector2(-80f, 186f), new Vector2(260f, 32f), alignment: TextAlignmentOptions.Left);
-            m_CcThermal = M3.Text("Thermal", m_CcPanel, "Cool", M3Theme.Type.BodyMedium, new Vector2(146f, 186f), new Vector2(110f, 24f), M3Theme.OnSurfaceVariant, TextAlignmentOptions.Right);
-            M3.IconButton("Close", m_CcPanel, "close", M3Button.Variant.Text, new Vector2(246f, 186f), () =>
+            m_CcPanel = WorldUi.Panel("Control Center", transform, new Vector2(560f, 524f), 1.65f);
+            M3.Icon("TuneIcon", m_CcPanel, "tune", 24f, new Vector2(-240f, 224f), M3Theme.Primary);
+            M3.Text("Title", m_CcPanel, "Control Center", M3Theme.Type.TitleLarge, new Vector2(-80f, 224f), new Vector2(260f, 32f), alignment: TextAlignmentOptions.Left);
+            m_CcThermal = M3.Text("Thermal", m_CcPanel, "Cool", M3Theme.Type.BodyMedium, new Vector2(146f, 224f), new Vector2(110f, 24f), M3Theme.OnSurfaceVariant, TextAlignmentOptions.Right);
+            M3.IconButton("Close", m_CcPanel, "close", M3Button.Variant.Text, new Vector2(246f, 224f), () =>
             {
                 UiSoundBank.PlayClose();
                 m_CcPanel.gameObject.SetActive(false);
@@ -388,41 +454,47 @@ namespace CardboardXR.Demos.FlatViewer
             });
 
             // Quick actions row
-            M3.Button("Recenter", m_CcPanel, "Recenter", M3Button.Variant.Tonal, new Vector2(-192f, 122f), () =>
+            M3.Button("Recenter", m_CcPanel, "Recenter", M3Button.Variant.Tonal, new Vector2(-192f, 160f), () =>
             {
                 var flatScreen = FindFirstObjectByType<FlatScreen>();
                 var head = CoreServices.Instance != null ? CoreServices.Instance.Head : null;
                 if (flatScreen != null) flatScreen.ResetPosition(head);
+                m_Env?.RecenterProjectionOrigin();
                 PlacePanelAhead(m_CcPanel, 1.65f);
             }, "center_focus_strong", 130f);
-            m_CcHandsBtn = M3.Button("Hands", m_CcPanel, "Hands", M3Button.Variant.Tonal, new Vector2(-56f, 122f), () =>
+            m_CcHandsBtn = M3.Button("Hands", m_CcPanel, "Hands", M3Button.Variant.Tonal, new Vector2(-56f, 160f), () =>
             {
                 CoreServices.Instance?.ToggleHands();
                 RefreshUi();
             }, width: 114f);
-            m_CcAmbBtn = M3.Button("Amb", m_CcPanel, "Sound", M3Button.Variant.Tonal, new Vector2(68f, 122f), () => m_Env.SetAmbienceEnabled(!m_Env.AmbienceEnabled), width: 114f);
-            m_CcFxBtn = M3.Button("Fx", m_CcPanel, "Effects", M3Button.Variant.Tonal, new Vector2(192f, 122f), () => m_Env.SetEffectsEnabled(!m_Env.EffectsEnabled), width: 118f);
+            m_CcAmbBtn = M3.Button("Amb", m_CcPanel, "Sound", M3Button.Variant.Tonal, new Vector2(68f, 160f), () => m_Env.SetAmbienceEnabled(!m_Env.AmbienceEnabled), width: 114f);
+            m_CcFxBtn = M3.Button("Fx", m_CcPanel, "Effects", M3Button.Variant.Tonal, new Vector2(192f, 160f), () => m_Env.SetEffectsEnabled(!m_Env.EffectsEnabled), width: 118f);
 
             // Scene row
-            M3.IconButton("PrevBg", m_CcPanel, "chevron_left", M3Button.Variant.Tonal, new Vector2(-224f, 56f), () => m_Env.CycleBackground(-1));
-            m_CcEnvName = M3.Text("BgName", m_CcPanel, "Ocean", M3Theme.Type.TitleMedium, new Vector2(0f, 56f), new Vector2(360f, 28f));
-            M3.IconButton("NextBg", m_CcPanel, "chevron_right", M3Button.Variant.Tonal, new Vector2(224f, 56f), () => m_Env.CycleBackground(1));
+            M3.IconButton("PrevBg", m_CcPanel, "chevron_left", M3Button.Variant.Tonal, new Vector2(-224f, 96f), () => m_Env.CycleBackground(-1));
+            m_CcEnvName = M3.Text("BgName", m_CcPanel, "Ocean", M3Theme.Type.TitleMedium, new Vector2(0f, 96f), new Vector2(360f, 28f));
+            M3.IconButton("NextBg", m_CcPanel, "chevron_right", M3Button.Variant.Tonal, new Vector2(224f, 96f), () => m_Env.CycleBackground(1));
+
+            // Audio & sharpness row: Render Scale, Spatial 3D Audio, Swap L/R
+            m_CcScaleBtn = M3.Button("Scale", m_CcPanel, "Scale 1.0x", M3Button.Variant.Tonal, new Vector2(-176f, 36f), CycleRenderScale, width: 162f);
+            m_CcSpatialBtn = M3.Button("Spatial", m_CcPanel, "Spatial On", M3Button.Variant.Tonal, new Vector2(0f, 36f), () => { UiSoundBank.SpatialAudio = !UiSoundBank.SpatialAudio; RefreshUi(); }, width: 162f);
+            m_CcSwapLrBtn = M3.Button("SwapLR", m_CcPanel, "L/R Normal", M3Button.Variant.Tonal, new Vector2(176f, 36f), () => { UiSoundBank.SwapAudioLR = !UiSoundBank.SwapAudioLR; RefreshUi(); }, width: 162f);
 
             // Sliders: Immersion, Dim, Volume, Brightness
-            M3.Text("ImmLbl", m_CcPanel, "Immerse", M3Theme.Type.BodyMedium, new Vector2(-216f, -10f), new Vector2(88f, 24f), M3Theme.OnSurfaceVariant, TextAlignmentOptions.Left);
-            m_CcImmersion = M3.Slider("CcImm", m_CcPanel, new Vector2(38f, -10f), 392f);
+            M3.Text("ImmLbl", m_CcPanel, "Immerse", M3Theme.Type.BodyMedium, new Vector2(-216f, -28f), new Vector2(88f, 24f), M3Theme.OnSurfaceVariant, TextAlignmentOptions.Left);
+            m_CcImmersion = M3.Slider("CcImm", m_CcPanel, new Vector2(38f, -28f), 392f);
             m_CcImmersion.Clicked += v => m_Env.SetImmersion(v);
 
-            M3.Text("DimLbl", m_CcPanel, "Dim", M3Theme.Type.BodyMedium, new Vector2(-216f, -70f), new Vector2(88f, 24f), M3Theme.OnSurfaceVariant, TextAlignmentOptions.Left);
-            m_CcDim = M3.Slider("CcDim", m_CcPanel, new Vector2(38f, -70f), 392f);
+            M3.Text("DimLbl", m_CcPanel, "Dim", M3Theme.Type.BodyMedium, new Vector2(-216f, -88f), new Vector2(88f, 24f), M3Theme.OnSurfaceVariant, TextAlignmentOptions.Left);
+            m_CcDim = M3.Slider("CcDim", m_CcPanel, new Vector2(38f, -88f), 392f);
             m_CcDim.Clicked += v => m_Env.SetDim(v);
 
-            M3.Text("VolLbl", m_CcPanel, "Volume", M3Theme.Type.BodyMedium, new Vector2(-216f, -130f), new Vector2(88f, 24f), M3Theme.OnSurfaceVariant, TextAlignmentOptions.Left);
-            m_CcVolume = M3.Slider("CcVol", m_CcPanel, new Vector2(38f, -130f), 392f);
+            M3.Text("VolLbl", m_CcPanel, "Volume", M3Theme.Type.BodyMedium, new Vector2(-216f, -148f), new Vector2(88f, 24f), M3Theme.OnSurfaceVariant, TextAlignmentOptions.Left);
+            m_CcVolume = M3.Slider("CcVol", m_CcPanel, new Vector2(38f, -148f), 392f);
             m_CcVolume.Clicked += v => UiSoundBank.MasterVolume = v;
 
-            M3.Text("BrtLbl", m_CcPanel, "Bright", M3Theme.Type.BodyMedium, new Vector2(-216f, -190f), new Vector2(88f, 24f), M3Theme.OnSurfaceVariant, TextAlignmentOptions.Left);
-            m_CcBrightness = M3.Slider("CcBrt", m_CcPanel, new Vector2(38f, -190f), 392f);
+            M3.Text("BrtLbl", m_CcPanel, "Bright", M3Theme.Type.BodyMedium, new Vector2(-216f, -208f), new Vector2(88f, 24f), M3Theme.OnSurfaceVariant, TextAlignmentOptions.Left);
+            m_CcBrightness = M3.Slider("CcBrt", m_CcPanel, new Vector2(38f, -208f), 392f);
             m_CcBrightness.Clicked += v => m_Env.SetBrightness(Mathf.Lerp(0.35f, 1.0f, v));
 
             WindowGrabBar.AttachToPanel(m_CcPanel, 1.65f);
@@ -467,6 +539,23 @@ namespace CardboardXR.Demos.FlatViewer
             }
 
             if (m_CcEnvName != null) m_CcEnvName.text = label;
+            if (m_CcScaleBtn != null)
+            {
+                m_CcScaleBtn.Text = $"Scale {m_RenderScale:0.##}x";
+                m_CcScaleBtn.Selected = m_RenderScale > 1.05f;
+            }
+            if (m_CcSpatialBtn != null)
+            {
+                bool sp = UiSoundBank.SpatialAudio;
+                m_CcSpatialBtn.Text = sp ? "Spatial On" : "Stereo";
+                m_CcSpatialBtn.Selected = sp;
+            }
+            if (m_CcSwapLrBtn != null)
+            {
+                bool sw = UiSoundBank.SwapAudioLR;
+                m_CcSwapLrBtn.Text = sw ? "L/R Swapped" : "L/R Normal";
+                m_CcSwapLrBtn.Selected = sw;
+            }
             if (m_CcThermal != null && m_Thermal != null) m_CcThermal.text = ThermalGovernor.StateLabel(m_Thermal.Level);
             if (m_CcImmersion != null && Mathf.Abs(m_CcImmersion.Value - m_Env.Immersion) > 0.001f)
                 m_CcImmersion.Value = m_Env.Immersion;

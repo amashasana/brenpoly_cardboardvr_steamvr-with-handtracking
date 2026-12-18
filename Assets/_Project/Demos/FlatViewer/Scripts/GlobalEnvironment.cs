@@ -35,12 +35,25 @@ namespace CardboardXR.Demos.FlatViewer
         static readonly int k_SceneModeId = Shader.PropertyToID("_SceneMode");
         static readonly int k_EffectIntensityId = Shader.PropertyToID("_EffectIntensity");
         static readonly int k_CullId = Shader.PropertyToID("_Cull");
+        static readonly int k_SceneOriginId = Shader.PropertyToID("_SceneOrigin");
+        static readonly int k_UseProjectionId = Shader.PropertyToID("_UseProjection");
+        static readonly int k_ScreenLightPosId = Shader.PropertyToID("_ScreenLightPos");
+        static readonly int k_ScreenLightColorId = Shader.PropertyToID("_ScreenLightColor");
+        static readonly int k_ScreenLightIntensityId = Shader.PropertyToID("_ScreenLightIntensity");
         static readonly string[] k_VideoExtensions = { ".mp4", ".mov", ".m4v" };
 
         static GlobalEnvironment s_Instance;
 
         GameObject m_Dome;
         Mesh m_DomeMesh;
+        Mesh m_CinemaMesh;
+        Mesh m_ForestMesh;
+        Mesh m_HorizonMesh;
+        MeshFilter m_DomeFilter;
+        bool m_OriginAnchored;
+        float m_NextScreenLightSample;
+        Color m_ScreenBounceColor = new Color(0.95f, 0.88f, 0.78f, 1f);
+        float m_ScreenBounceIntensity;
         Material m_DomeMaterial;
         Texture2D m_LoadedTexture;
         AudioSource m_AmbienceSource;
@@ -126,9 +139,13 @@ namespace CardboardXR.Demos.FlatViewer
             if (liveShader != null)
             {
                 m_DomeMesh = BuildInwardSphere(k_DomeRadius, 28, 56);
+                m_CinemaMesh = ProjectedSceneBuilder.BuildCinemaHallMesh();
+                m_ForestMesh = ProjectedSceneBuilder.BuildRainforestMesh();
+                m_HorizonMesh = ProjectedSceneBuilder.BuildHorizonGroundMesh("Projected Horizon Dome", k_DomeRadius, -1.75f);
                 m_Dome = new GameObject("Global Environment Dome");
                 m_Dome.transform.SetParent(transform, false);
-                m_Dome.AddComponent<MeshFilter>().sharedMesh = m_DomeMesh;
+                m_DomeFilter = m_Dome.AddComponent<MeshFilter>();
+                m_DomeFilter.sharedMesh = m_DomeMesh;
                 m_DomeMaterial = new Material(liveShader) { name = "Global Environment Dome Mat" };
                 if (m_DomeMaterial.HasProperty(k_CullId))
                     m_DomeMaterial.SetInt(k_CullId, (int)CullMode.Off);
@@ -312,6 +329,9 @@ namespace CardboardXR.Demos.FlatViewer
             if (m_ParticleMatSoft != null) Destroy(m_ParticleMatSoft);
             if (m_ParticleMatRain != null) Destroy(m_ParticleMatRain);
             if (m_DomeMesh != null) Destroy(m_DomeMesh);
+            if (m_CinemaMesh != null) Destroy(m_CinemaMesh);
+            if (m_ForestMesh != null) Destroy(m_ForestMesh);
+            if (m_HorizonMesh != null) Destroy(m_HorizonMesh);
             if (s_Instance == this)
                 s_Instance = null;
         }
@@ -328,13 +348,31 @@ namespace CardboardXR.Demos.FlatViewer
             }
             if (core != null && core.Head != null)
             {
-                transform.position = core.Head.position;
+                if (!m_OriginAnchored || m_VideoActive || m_Background == FlatBackground.Void)
+                {
+                    transform.position = core.Head.position;
+                    m_OriginAnchored = true;
+                }
+                if (m_DomeMaterial != null)
+                {
+                    if (m_DomeMaterial.HasProperty(k_SceneOriginId))
+                        m_DomeMaterial.SetVector(k_SceneOriginId, new Vector4(transform.position.x, transform.position.y, transform.position.z, 1f));
+                    UpdateScreenBounceLight(core.Head);
+                }
                 if (m_Dome != null && m_Dome.activeSelf && !m_VideoActive
                     && m_Background != FlatBackground.Void && m_Background != FlatBackground.Passthrough)
                 {
-                    if (!m_EffectsEnabled)
-                        m_DomeYaw = (m_DomeYaw + k_SkyDriftDegPerSec * Time.unscaledDeltaTime) % 360f;
-                    m_Dome.transform.rotation = Quaternion.Euler(0f, m_DomeYaw, 0f);
+                    if (m_Background == FlatBackground.FilmHall || m_Background == FlatBackground.Rainforest)
+                    {
+                        m_DomeYaw = 0f;
+                        m_Dome.transform.rotation = Quaternion.identity;
+                    }
+                    else
+                    {
+                        if (!m_EffectsEnabled)
+                            m_DomeYaw = (m_DomeYaw + k_SkyDriftDegPerSec * Time.unscaledDeltaTime) % 360f;
+                        m_Dome.transform.rotation = Quaternion.Euler(0f, m_DomeYaw, 0f);
+                    }
                 }
                 else if (m_Dome != null && m_VideoActive)
                 {
@@ -443,6 +481,7 @@ namespace CardboardXR.Demos.FlatViewer
         {
             StopVideoInternal();
             m_Background = bg;
+            m_OriginAnchored = false;
 
             if (bg == FlatBackground.Passthrough && m_EffectsEnabled)
             {
@@ -494,10 +533,65 @@ namespace CardboardXR.Demos.FlatViewer
         {
             if (m_DomeMaterial == null)
                 return;
+            bool useProj = !m_VideoActive && m_Background != FlatBackground.Void && m_Background != FlatBackground.Passthrough;
+            if (m_DomeFilter != null)
+            {
+                Mesh targetMesh = m_DomeMesh;
+                if (useProj)
+                {
+                    if (m_Background == FlatBackground.FilmHall && m_CinemaMesh != null) targetMesh = m_CinemaMesh;
+                    else if (m_Background == FlatBackground.Rainforest && m_ForestMesh != null) targetMesh = m_ForestMesh;
+                    else if (m_HorizonMesh != null) targetMesh = m_HorizonMesh;
+                }
+                if (m_DomeFilter.sharedMesh != targetMesh)
+                    m_DomeFilter.sharedMesh = targetMesh;
+            }
+            if (m_DomeMaterial.HasProperty(k_UseProjectionId))
+                m_DomeMaterial.SetFloat(k_UseProjectionId, useProj ? 1f : 0f);
             if (m_DomeMaterial.HasProperty(k_SceneModeId))
                 m_DomeMaterial.SetFloat(k_SceneModeId, m_VideoActive ? 0f : SceneModeFor(m_Background));
             if (m_DomeMaterial.HasProperty(k_EffectIntensityId))
                 m_DomeMaterial.SetFloat(k_EffectIntensityId, m_EffectsEnabled && !m_VideoActive ? 1f : 0f);
+        }
+
+        public void RecenterProjectionOrigin()
+        {
+            m_OriginAnchored = false;
+        }
+
+        void UpdateScreenBounceLight(Transform head)
+        {
+            bool wantLight = !m_VideoActive && m_EffectsEnabled && m_Background == FlatBackground.FilmHall;
+            if (!wantLight)
+            {
+                if (m_ScreenBounceIntensity > 0.001f)
+                {
+                    m_ScreenBounceIntensity = 0f;
+                    if (m_DomeMaterial.HasProperty(k_ScreenLightIntensityId))
+                        m_DomeMaterial.SetFloat(k_ScreenLightIntensityId, 0f);
+                }
+                return;
+            }
+
+            Vector3 lightPos = transform.position + new Vector3(0f, 0.25f, 2.8f);
+            float targetIntensity = 0.45f;
+            if (Time.unscaledTime >= m_NextScreenLightSample)
+            {
+                m_NextScreenLightSample = Time.unscaledTime + 0.16f;
+                // Gentle dynamic cinema glow pulse; blends subtly warmer/cooler when a movie is active.
+                float s = Time.unscaledTime * 0.55f;
+                float r = 0.88f + 0.12f * Mathf.Sin(s);
+                float g = 0.80f + 0.10f * Mathf.Sin(s * 0.73f + 1.1f);
+                float b = 0.72f + 0.14f * Mathf.Cos(s * 0.48f + 2.0f);
+                m_ScreenBounceColor = new Color(r, g, b, 1f);
+            }
+            m_ScreenBounceIntensity = Mathf.Lerp(m_ScreenBounceIntensity, targetIntensity, Time.unscaledDeltaTime * 5f);
+            if (m_DomeMaterial.HasProperty(k_ScreenLightPosId))
+                m_DomeMaterial.SetVector(k_ScreenLightPosId, new Vector4(lightPos.x, lightPos.y, lightPos.z, 1f));
+            if (m_DomeMaterial.HasProperty(k_ScreenLightColorId))
+                m_DomeMaterial.SetColor(k_ScreenLightColorId, m_ScreenBounceColor);
+            if (m_DomeMaterial.HasProperty(k_ScreenLightIntensityId))
+                m_DomeMaterial.SetFloat(k_ScreenLightIntensityId, m_ScreenBounceIntensity);
         }
 
         public void CycleBackground(int delta = 1) =>

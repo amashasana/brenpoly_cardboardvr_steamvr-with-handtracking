@@ -19,7 +19,7 @@ extern "C" void AudioSession_EnsureActive(void)
 {
     NSError* error = nil;
     AVAudioSession* session = [AVAudioSession sharedInstance];
-    AVAudioSessionCategoryOptions opts = s_Active ? 0 : AVAudioSessionCategoryOptionMixWithOthers;
+    AVAudioSessionCategoryOptions opts = AVAudioSessionCategoryOptionMixWithOthers;
     [session setCategory:AVAudioSessionCategoryPlayback withOptions:opts error:&error];
     if (error != nil)
         NSLog(@"[CardboardXR Audio] setCategory error: %@", error.localizedDescription);
@@ -54,7 +54,7 @@ extern "C" void EarphoneClick_Start(const char* gameObjectName)
 
     NSError* error = nil;
     AVAudioSession* session = [AVAudioSession sharedInstance];
-    [session setCategory:AVAudioSessionCategoryPlayback error:&error];
+    [session setCategory:AVAudioSessionCategoryPlayback withOptions:AVAudioSessionCategoryOptionMixWithOthers error:&error];
     [session setActive:YES error:&error];
 
     MPRemoteCommandCenter* cc = [MPRemoteCommandCenter sharedCommandCenter];

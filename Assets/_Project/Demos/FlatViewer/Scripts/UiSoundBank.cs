@@ -16,6 +16,29 @@ namespace CardboardXR.Demos.FlatViewer
     public class UiSoundBank : MonoBehaviour
     {
         public const string k_PrefVolume = "VisionOS.MasterVolume";
+        public const string k_PrefSpatial = "VisionOS.SpatialAudio";
+        public const string k_PrefSwapLR = "VisionOS.SwapAudioLR";
+
+        public static bool SpatialAudio
+        {
+            get => PlayerPrefs.GetInt(k_PrefSpatial, 1) != 0;
+            set
+            {
+                PlayerPrefs.SetInt(k_PrefSpatial, value ? 1 : 0);
+                PlayerPrefs.Save();
+            }
+        }
+
+        public static bool SwapAudioLR
+        {
+            get => PlayerPrefs.GetInt(k_PrefSwapLR, 0) != 0;
+            set
+            {
+                PlayerPrefs.SetInt(k_PrefSwapLR, value ? 1 : 0);
+                PlayerPrefs.Save();
+                StereoChannelSwapFilter.SwapEnabled = value;
+            }
+        }
 
 #if UNITY_IOS && !UNITY_EDITOR
         [DllImport("__Internal")]
@@ -141,19 +164,44 @@ namespace CardboardXR.Demos.FlatViewer
 
         public static void EnsureAudioListener()
         {
-            var existing = FindFirstObjectByType<AudioListener>();
-            if (existing != null)
-            {
-                if (!existing.enabled)
-                    existing.enabled = true;
-                return;
-            }
             var head = CoreServices.Instance != null ? CoreServices.Instance.Head : null;
-            var host = head != null ? head.gameObject : (Camera.main != null ? Camera.main.gameObject : null);
-            if (host != null)
+            var preferredHost = head != null ? head.gameObject : (Camera.main != null ? Camera.main.gameObject : null);
+            AudioListener active = null;
+
+            if (preferredHost != null)
             {
-                host.AddComponent<AudioListener>();
-                Debug.Log($"[UiSoundBank] Added missing AudioListener to {host.name}");
+                active = preferredHost.GetComponent<AudioListener>();
+                if (active == null)
+                {
+                    active = preferredHost.AddComponent<AudioListener>();
+                    Debug.Log($"[UiSoundBank] Bound AudioListener to {preferredHost.name} for accurate 3D L/R orientation");
+                }
+                active.enabled = true;
+
+                // Disable any duplicate/misplaced AudioListeners so only the head-forward listener runs.
+                var all = FindObjectsByType<AudioListener>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+                foreach (var listener in all)
+                {
+                    if (listener != null && listener != active && listener.enabled)
+                        listener.enabled = false;
+                }
+
+                var swap = preferredHost.GetComponent<StereoChannelSwapFilter>();
+                if (swap == null)
+                    swap = preferredHost.AddComponent<StereoChannelSwapFilter>();
+                StereoChannelSwapFilter.SwapEnabled = SwapAudioLR;
+            }
+            else
+            {
+                var existing = FindFirstObjectByType<AudioListener>();
+                if (existing != null)
+                {
+                    existing.enabled = true;
+                    var swap = existing.GetComponent<StereoChannelSwapFilter>();
+                    if (swap == null)
+                        existing.gameObject.AddComponent<StereoChannelSwapFilter>();
+                    StereoChannelSwapFilter.SwapEnabled = SwapAudioLR;
+                }
             }
         }
 
@@ -226,4 +274,26 @@ namespace CardboardXR.Demos.FlatViewer
             public void OnPointerEnter(PointerEventData eventData) => PlayHover();
         }
     }
+
+    /// <summary>
+    /// Optional zero-allocation real-time L/R stereo channel swap filter attached alongside
+    /// the head AudioListener so inverted earbuds/viewers can be corrected with one tap.
+    /// </summary>
+    public class StereoChannelSwapFilter : MonoBehaviour
+    {
+        public static volatile bool SwapEnabled;
+
+        void OnAudioFilterRead(float[] data, int channels)
+        {
+            if (!SwapEnabled || channels != 2 || data == null)
+                return;
+            for (int i = 0; i + 1 < data.Length; i += 2)
+            {
+                float tmp = data[i];
+                data[i] = data[i + 1];
+                data[i + 1] = tmp;
+            }
+        }
+    }
+
 }

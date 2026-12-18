@@ -23,6 +23,8 @@ namespace CardboardXR.Demos.FlatViewer
         float m_MoveStartedAt;
         float m_JustDroppedAt = -10f;
 
+        public static float LastDropTime { get; private set; } = -10f;
+        public static bool IsDropCooldownActive => Time.unscaledTime - LastDropTime < 0.35f;
         public bool IsMoving => m_Moving;
         public event Action<bool> MovingChanged;
 
@@ -101,6 +103,7 @@ namespace CardboardXR.Demos.FlatViewer
                 if (pointer != null && pointer.press.wasPressedThisFrame)
                 {
                     m_JustDroppedAt = Time.unscaledTime;
+                    LastDropTime = m_JustDroppedAt;
                     UiSoundBank.PlaySelect();
                     SetMoving(false);
                 }
@@ -122,10 +125,13 @@ namespace CardboardXR.Demos.FlatViewer
 
         public void OnPointerClick(PointerEventData eventData)
         {
-            if (Time.unscaledTime - m_JustDroppedAt < 0.35f)
+            if (IsDropCooldownActive || Time.unscaledTime - m_JustDroppedAt < 0.35f)
                 return;
             if (m_Moving)
+            {
                 m_JustDroppedAt = Time.unscaledTime;
+                LastDropTime = m_JustDroppedAt;
+            }
             UiSoundBank.PlayClick();
             SetMoving(!m_Moving);
         }
