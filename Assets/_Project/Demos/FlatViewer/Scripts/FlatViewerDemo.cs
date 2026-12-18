@@ -37,6 +37,9 @@ namespace CardboardXR.Demos.FlatViewer
         RenderTexture m_Texture;
         LocalVideoPicker m_Picker;
         FlatViewerFeedback m_Feedback;
+        EarphoneClickBridge m_Earphones;
+        M3Button m_HoveredButton;
+        M3Button m_PodsButton;
         TouchScreenKeyboard m_UrlKeyboard;
         Coroutine m_Download;
 
@@ -115,6 +118,13 @@ namespace CardboardXR.Demos.FlatViewer
             }
 
             m_Feedback = GetComponent<FlatViewerFeedback>() ?? gameObject.AddComponent<FlatViewerFeedback>();
+            m_Earphones = GetComponent<EarphoneClickBridge>() ?? gameObject.AddComponent<EarphoneClickBridge>();
+            m_Earphones.ClickPressed += HandleEarphoneClick;
+            m_Earphones.NextPressed += HandleEarphoneNext;
+            m_Earphones.PrevPressed += HandleEarphonePrev;
+            m_Earphones.SetEnabled(true);
+            m_Screen.GrabBarToggled += HandleGrabBarToggled;
+            m_Screen.ScaleChanged += HandleScaleChanged;
             m_Picker = GetComponent<LocalVideoPicker>() ?? gameObject.AddComponent<LocalVideoPicker>();
             m_Screen.ResetPosition(m_Core.Head);
             BuildPanel();
@@ -134,6 +144,7 @@ namespace CardboardXR.Demos.FlatViewer
                 m_UrlKeyboard.active = false;
                 m_UrlKeyboard = null;
             }
+            CleanupInteractions();
             M3Theme.ThemeChanged -= ApplyThemeColors;
             if (m_Player != null)
             {
@@ -163,8 +174,26 @@ namespace CardboardXR.Demos.FlatViewer
             m_Core = null;
         }
 
+        void CleanupInteractions()
+        {
+            m_HoveredButton = null;
+            if (m_Earphones != null)
+            {
+                m_Earphones.ClickPressed -= HandleEarphoneClick;
+                m_Earphones.NextPressed -= HandleEarphoneNext;
+                m_Earphones.PrevPressed -= HandleEarphonePrev;
+                m_Earphones.SetEnabled(false);
+            }
+            if (m_Screen != null)
+            {
+                m_Screen.GrabBarToggled -= HandleGrabBarToggled;
+                m_Screen.ScaleChanged -= HandleScaleChanged;
+            }
+        }
+
         void OnDestroy()
         {
+            CleanupInteractions();
             M3Theme.ThemeChanged -= ApplyThemeColors;
             RestorePassthrough();
             RestoreBoundary();
@@ -351,6 +380,48 @@ namespace CardboardXR.Demos.FlatViewer
             UpdateControls();
         }
 
+        void TogglePods()
+        {
+            if (m_Earphones == null)
+                return;
+            m_Earphones.Toggle();
+            UpdateControls();
+        }
+
+        void HandleGrabBarToggled(bool moving)
+        {
+            m_Feedback?.PlayClick();
+            UpdateControls();
+        }
+
+        void HandleScaleChanged(float scale)
+        {
+            UpdateControls();
+        }
+
+        void HandleEarphoneClick()
+        {
+            m_Feedback?.PlayClick();
+            if (m_HoveredButton != null && m_HoveredButton.Interactable && m_HoveredButton.Button != null)
+            {
+                m_HoveredButton.Button.onClick.Invoke();
+                return;
+            }
+            OnScreenClicked();
+        }
+
+        void HandleEarphoneNext()
+        {
+            m_Feedback?.PlayClick();
+            Next();
+        }
+
+        void HandleEarphonePrev()
+        {
+            m_Feedback?.PlayClick();
+            Skip(-k_SkipSeconds);
+        }
+
         void OnScreenClicked()
         {
             if (m_Screen.IsMoving)
@@ -497,6 +568,11 @@ namespace CardboardXR.Demos.FlatViewer
                 m_MoveButton.Text = m_Screen.IsMoving ? "Place" : "Move";
                 m_MoveButton.Selected = m_Screen.IsMoving;
             }
+            if (m_PodsButton != null && m_Earphones != null)
+            {
+                m_PodsButton.Text = m_Earphones.IsEnabled ? "Pods On" : "Pods Off";
+                m_PodsButton.Selected = m_Earphones.IsEnabled;
+            }
             if (m_SizeLabelButton != null)
                 m_SizeLabelButton.Text = $"{m_Screen.Scale:F1}x";
             if (m_CurveButton != null)
@@ -585,6 +661,11 @@ namespace CardboardXR.Demos.FlatViewer
             {
                 m_AllButtons.Add(btn);
                 m_Feedback?.Attach(btn, scaleOnHover: true);
+                if (btn.Button != null)
+                    btn.Button.onClick.AddListener(() => m_Feedback?.PlayClick());
+                var hoverRelay = btn.gameObject.GetComponent<ButtonHoverTracker>()
+                    ?? btn.gameObject.AddComponent<ButtonHoverTracker>();
+                hoverRelay.Init(this, btn);
             }
             return btn;
         }
@@ -650,6 +731,7 @@ namespace CardboardXR.Demos.FlatViewer
             m_Seek = M3.Slider("Seek", m_ControlsPage, new Vector2(0f, 170f), 552f);
             m_Seek.Clicked += fraction =>
             {
+                m_Feedback?.PlayClick();
                 if (m_ActiveEntry != null && m_Player.isPrepared)
                     SeekTo(fraction * m_Player.length);
             };
@@ -664,10 +746,11 @@ namespace CardboardXR.Demos.FlatViewer
             Track(M3.IconButton("Ahead 10 s", m_ControlsPage, "forward_10", M3Button.Variant.Tonal, new Vector2(100f, 72f),
                 () => Skip(k_SkipSeconds)));
 
-            // Row 1: Library, Next, Move/Place
-            Track(M3.Button("Library", m_ControlsPage, "Library", M3Button.Variant.Tonal, new Vector2(-180f, -16f), ShowLibrary, "video_library", 168f));
-            Track(M3.Button("Next", m_ControlsPage, "Next", M3Button.Variant.Tonal, new Vector2(0f, -16f), Next, "skip_next", 168f));
-            m_MoveButton = Track(M3.Button("Move", m_ControlsPage, "Move", M3Button.Variant.Tonal, new Vector2(180f, -16f), ToggleMove, "open_with", 168f));
+            // Row 1: Library, Next, Move/Place, EarPods click toggle (4 x 124dp, 8dp gaps)
+            Track(M3.Button("Library", m_ControlsPage, "Library", M3Button.Variant.Tonal, new Vector2(-198f, -16f), ShowLibrary, width: 124f));
+            Track(M3.Button("Next", m_ControlsPage, "Next", M3Button.Variant.Tonal, new Vector2(-66f, -16f), Next, width: 124f));
+            m_MoveButton = Track(M3.Button("Move", m_ControlsPage, "Move", M3Button.Variant.Tonal, new Vector2(66f, -16f), ToggleMove, width: 124f));
+            m_PodsButton = Track(M3.Button("Pods", m_ControlsPage, "Pods On", M3Button.Variant.Tonal, new Vector2(198f, -16f), TogglePods, width: 124f));
 
             // Row 2: Smaller, Reset Size, Larger, Curve (Flat / 25% / 50% / 75% / Wrap)
             Track(M3.Button("SizeDown", m_ControlsPage, "Smaller", M3Button.Variant.Outlined, new Vector2(-198f, -84f), () => AdjustScale(-k_ScaleStep), width: 124f));
@@ -686,6 +769,7 @@ namespace CardboardXR.Demos.FlatViewer
             m_DimSlider = M3.Slider("Dim", m_ControlsPage, new Vector2(0f, -220f), 392f);
             m_DimSlider.Clicked += fraction =>
             {
+                m_Feedback?.PlayClick();
                 m_Screen.SetEnvironmentDim(fraction);
                 UpdateControls();
             };
@@ -709,6 +793,37 @@ namespace CardboardXR.Demos.FlatViewer
         {
             var s = System.Math.Max(0, (int)seconds);
             return s >= 3600 ? $"{s / 3600}:{(s / 60) % 60:00}:{s % 60:00}" : $"{s / 60}:{s % 60:00}";
+        }
+        sealed class ButtonHoverTracker : MonoBehaviour,
+            UnityEngine.EventSystems.IPointerEnterHandler,
+            UnityEngine.EventSystems.IPointerExitHandler
+        {
+            FlatViewerDemo m_Owner;
+            M3Button m_Button;
+
+            public void Init(FlatViewerDemo owner, M3Button button)
+            {
+                m_Owner = owner;
+                m_Button = button;
+            }
+
+            public void OnPointerEnter(UnityEngine.EventSystems.PointerEventData eventData)
+            {
+                if (m_Owner != null)
+                    m_Owner.m_HoveredButton = m_Button;
+            }
+
+            public void OnPointerExit(UnityEngine.EventSystems.PointerEventData eventData)
+            {
+                if (m_Owner != null && m_Owner.m_HoveredButton == m_Button)
+                    m_Owner.m_HoveredButton = null;
+            }
+
+            void OnDisable()
+            {
+                if (m_Owner != null && m_Owner.m_HoveredButton == m_Button)
+                    m_Owner.m_HoveredButton = null;
+            }
         }
     }
 }

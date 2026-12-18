@@ -37,6 +37,9 @@ namespace CardboardXR.Demos.FlatViewer
         public const float k_MaxWrapAngleDeg = 150f;
         public const float k_FrameOffset = 0.025f;
         public const float k_DomeRadius = 18f;
+        public const string k_PrefBackground = "FlatViewer.GlobalBg";
+        public const string k_PrefDim = "FlatViewer.GlobalDim";
+        public const float k_OneHandScalePerPixel = 0.0045f;
         const int k_ArcSegments = 36;
 
         static readonly int k_BaseMapId = Shader.PropertyToID("_BaseMap");
@@ -65,6 +68,14 @@ namespace CardboardXR.Demos.FlatViewer
         Material m_DomeMaterial;
         Texture2D m_ProceduralFallbackTex;
         GameObject m_ClickBackdrop;
+        GameObject m_GrabBar;
+        Material m_GrabBarMat;
+        GameObject m_ScaleHandle;
+        Material m_ScaleHandleMat;
+        bool m_GrabHovered;
+        bool m_ScaleHovered;
+        bool m_ScaleDragging;
+        bool m_PrefsLoaded;
 
         float m_Aspect = 16f / 9f;
         float m_Scale = 1.0f;
@@ -76,6 +87,8 @@ namespace CardboardXR.Demos.FlatViewer
         FlatBackground m_Background = FlatBackground.Cinema;
 
         public event Action ScreenClicked;
+        public event Action<bool> GrabBarToggled;
+        public event Action<float> ScaleChanged;
 
         public float Scale => m_Scale;
         public float Curvature => m_Curvature;
@@ -158,6 +171,54 @@ namespace CardboardXR.Demos.FlatViewer
             m_ClickBackdrop.AddComponent<ClickRelay>().Clicked += () => ScreenClicked?.Invoke();
             m_ClickBackdrop.SetActive(false);
 
+            // visionOS-style floating Grab Bar below the screen (tap toggles gaze-follow Move mode).
+            m_GrabBar = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            m_GrabBar.name = "Screen Grab Bar";
+            m_GrabBar.transform.SetParent(m_ScreenRoot.transform, false);
+            var grabRend = m_GrabBar.GetComponent<Renderer>();
+            m_GrabBarMat = new Material(unlit) { name = "Flat Grab Bar" };
+            SetMaterialColor(m_GrabBarMat, GrabBarColor(false, false));
+            SetDoubleSided(m_GrabBarMat);
+            grabRend.sharedMaterial = m_GrabBarMat;
+            grabRend.shadowCastingMode = ShadowCastingMode.Off;
+            grabRend.receiveShadows = false;
+            var grabRelay = m_GrabBar.AddComponent<GrabBarRelay>();
+            grabRelay.Clicked += () =>
+            {
+                SetMoving(!m_Moving);
+                GrabBarToggled?.Invoke(m_Moving);
+            };
+            grabRelay.HoverChanged += hovered =>
+            {
+                m_GrabHovered = hovered;
+                RefreshHandleColors();
+            };
+
+            // One-hand pinch-to-scale handle positioned to the right of the Grab Bar.
+            m_ScaleHandle = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            m_ScaleHandle.name = "One-Hand Scale Handle";
+            m_ScaleHandle.transform.SetParent(m_ScreenRoot.transform, false);
+            var scaleRend = m_ScaleHandle.GetComponent<Renderer>();
+            m_ScaleHandleMat = new Material(unlit) { name = "Flat Scale Handle" };
+            SetMaterialColor(m_ScaleHandleMat, ScaleHandleColor(false, false));
+            SetDoubleSided(m_ScaleHandleMat);
+            scaleRend.sharedMaterial = m_ScaleHandleMat;
+            scaleRend.shadowCastingMode = ShadowCastingMode.Off;
+            scaleRend.receiveShadows = false;
+            var scaleRelay = m_ScaleHandle.AddComponent<OneHandScaleRelay>();
+            scaleRelay.Init(this);
+            scaleRelay.HoverChanged += hovered =>
+            {
+                m_ScaleHovered = hovered;
+                RefreshHandleColors();
+            };
+            scaleRelay.DragStateChanged += dragging =>
+            {
+                m_ScaleDragging = dragging;
+                RefreshHandleColors();
+            };
+
+            LoadEnvironmentPrefs();
             ApplyBackground(m_Background);
             RebuildScreenGeometry();
         }
@@ -173,6 +234,8 @@ namespace CardboardXR.Demos.FlatViewer
             if (m_DomeMesh != null) Destroy(m_DomeMesh);
             if (m_ScreenMesh != null) Destroy(m_ScreenMesh);
             if (m_FrameMesh != null) Destroy(m_FrameMesh);
+            if (m_GrabBarMat != null) Destroy(m_GrabBarMat);
+            if (m_ScaleHandleMat != null) Destroy(m_ScaleHandleMat);
             if (m_Frame != null)
             {
                 var r = m_Frame.GetComponent<Renderer>();
@@ -263,6 +326,25 @@ namespace CardboardXR.Demos.FlatViewer
         {
             m_EnvironmentDim = ClampDim(dim);
             ApplyDomeTint();
+            SaveEnvironmentPrefs();
+        }
+
+        public void LoadEnvironmentPrefs()
+        {
+            if (PlayerPrefs.HasKey(k_PrefBackground))
+                m_Background = ClampBackgroundIndex(PlayerPrefs.GetInt(k_PrefBackground, (int)FlatBackground.Cinema));
+            if (PlayerPrefs.HasKey(k_PrefDim))
+                m_EnvironmentDim = ClampDim(PlayerPrefs.GetFloat(k_PrefDim, 0f));
+            m_PrefsLoaded = true;
+        }
+
+        public void SaveEnvironmentPrefs()
+        {
+            if (!m_PrefsLoaded)
+                return;
+            PlayerPrefs.SetInt(k_PrefBackground, (int)m_Background);
+            PlayerPrefs.SetFloat(k_PrefDim, m_EnvironmentDim);
+            PlayerPrefs.Save();
         }
 
         void ApplyDomeTint()
@@ -272,7 +354,17 @@ namespace CardboardXR.Demos.FlatViewer
             SetMaterialColor(m_DomeMaterial, EnvironmentTint(m_EnvironmentDim));
         }
 
-        public void SetMoving(bool moving) => m_Moving = moving;
+        public void SetMoving(bool moving)
+        {
+            m_Moving = moving;
+            RefreshHandleColors();
+        }
+
+        void RefreshHandleColors()
+        {
+            SetMaterialColor(m_GrabBarMat, GrabBarColor(m_GrabHovered, m_Moving));
+            SetMaterialColor(m_ScaleHandleMat, ScaleHandleColor(m_ScaleHovered, m_ScaleDragging));
+        }
 
         public void ResetPosition(Transform head)
         {
@@ -315,6 +407,7 @@ namespace CardboardXR.Demos.FlatViewer
             {
                 m_Dome.SetActive(false);
                 SetMaterialTexture(m_DomeMaterial, null);
+                SaveEnvironmentPrefs();
                 return;
             }
 
@@ -323,6 +416,7 @@ namespace CardboardXR.Demos.FlatViewer
             {
                 SetMaterialTexture(m_DomeMaterial, null);
                 SetMaterialColor(m_DomeMaterial, new Color(0.01f, 0.01f, 0.02f, 1f));
+                SaveEnvironmentPrefs();
                 return;
             }
 
@@ -334,6 +428,7 @@ namespace CardboardXR.Demos.FlatViewer
             }
             SetMaterialTexture(m_DomeMaterial, tex);
             SetMaterialColor(m_DomeMaterial, EnvironmentTint(m_EnvironmentDim));
+            SaveEnvironmentPrefs();
         }
 
         Texture2D GetBundledTexture(FlatBackground bg) => bg switch
@@ -386,6 +481,19 @@ namespace CardboardXR.Demos.FlatViewer
             {
                 m_Frame.transform.localScale = Vector3.one;
                 m_Frame.GetComponent<MeshFilter>().sharedMesh = m_FrameMesh;
+            }
+
+            float barY = -(height * 0.5f + 0.20f);
+            float grabW = Mathf.Clamp(width * 0.28f, 0.55f, 1.40f);
+            if (m_GrabBar != null)
+            {
+                m_GrabBar.transform.localPosition = new Vector3(-0.09f, barY, -0.02f);
+                m_GrabBar.transform.localScale = new Vector3(grabW, 0.055f, 0.032f);
+            }
+            if (m_ScaleHandle != null)
+            {
+                m_ScaleHandle.transform.localPosition = new Vector3(grabW * 0.5f + 0.06f, barY, -0.02f);
+                m_ScaleHandle.transform.localScale = new Vector3(0.14f, 0.055f, 0.032f);
             }
 
             if (oldScreen != null) Destroy(oldScreen);
@@ -462,6 +570,27 @@ namespace CardboardXR.Demos.FlatViewer
         {
             int idx = (((int)current + delta) % k_BackgroundCount + k_BackgroundCount) % k_BackgroundCount;
             return (FlatBackground)idx;
+        }
+
+        public static FlatBackground ClampBackgroundIndex(int index) =>
+            index >= 0 && index < k_BackgroundCount ? (FlatBackground)index : FlatBackground.Cinema;
+
+        public static float ComputeOneHandPinchScale(float startScale, Vector2 dragDeltaPx)
+        {
+            float delta = (dragDeltaPx.x + dragDeltaPx.y) * k_OneHandScalePerPixel;
+            return ClampScale(startScale + delta);
+        }
+
+        static Color GrabBarColor(bool hovered, bool moving)
+        {
+            if (moving) return new Color(0.45f, 0.72f, 1.0f, 1f);
+            return hovered ? new Color(1.0f, 1.0f, 1.0f, 1f) : new Color(0.76f, 0.80f, 0.86f, 1f);
+        }
+
+        static Color ScaleHandleColor(bool hovered, bool dragging)
+        {
+            if (dragging) return new Color(0.45f, 0.72f, 1.0f, 1f);
+            return hovered ? new Color(0.95f, 0.97f, 1.0f, 1f) : new Color(0.64f, 0.69f, 0.76f, 1f);
         }
 
         public static FlatBackground NextBackground(FlatBackground current) => StepBackground(current, 1);
@@ -642,6 +771,51 @@ namespace CardboardXR.Demos.FlatViewer
         {
             public event Action Clicked;
             public void OnPointerClick(PointerEventData eventData) => Clicked?.Invoke();
+        }
+
+        sealed class GrabBarRelay : MonoBehaviour, IPointerClickHandler, IPointerEnterHandler, IPointerExitHandler
+        {
+            public event Action Clicked;
+            public event Action<bool> HoverChanged;
+            public void OnPointerClick(PointerEventData eventData) => Clicked?.Invoke();
+            public void OnPointerEnter(PointerEventData eventData) => HoverChanged?.Invoke(true);
+            public void OnPointerExit(PointerEventData eventData) => HoverChanged?.Invoke(false);
+        }
+
+        sealed class OneHandScaleRelay : MonoBehaviour, IPointerDownHandler, IDragHandler, IPointerUpHandler, IPointerEnterHandler, IPointerExitHandler
+        {
+            FlatScreen m_Owner;
+            Vector2 m_StartPos;
+            float m_StartScale;
+
+            public event Action<bool> HoverChanged;
+            public event Action<bool> DragStateChanged;
+
+            public void Init(FlatScreen owner) => m_Owner = owner;
+
+            public void OnPointerEnter(PointerEventData eventData) => HoverChanged?.Invoke(true);
+            public void OnPointerExit(PointerEventData eventData) => HoverChanged?.Invoke(false);
+
+            public void OnPointerDown(PointerEventData eventData)
+            {
+                if (m_Owner == null) return;
+                m_StartPos = eventData.position;
+                m_StartScale = m_Owner.Scale;
+                DragStateChanged?.Invoke(true);
+            }
+
+            public void OnDrag(PointerEventData eventData)
+            {
+                if (m_Owner == null) return;
+                float next = ComputeOneHandPinchScale(m_StartScale, eventData.position - m_StartPos);
+                m_Owner.SetScale(next);
+                m_Owner.ScaleChanged?.Invoke(next);
+            }
+
+            public void OnPointerUp(PointerEventData eventData)
+            {
+                DragStateChanged?.Invoke(false);
+            }
         }
     }
 }

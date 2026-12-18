@@ -14,6 +14,7 @@ namespace CardboardXR.Demos.FlatViewer
         AudioClip m_HoverClip;
         AudioClip m_ClickClip;
         float m_LastHoverTime = -1f;
+        float m_LastClickTime = -1f;
 
         void Awake()
         {
@@ -22,9 +23,15 @@ namespace CardboardXR.Demos.FlatViewer
             m_Source.loop = false;
             m_Source.spatialBlend = 0f;
             m_Source.volume = 1f;
+            m_Source.mute = false;
+            m_Source.priority = 0;
+            m_Source.ignoreListenerPause = true;
+            m_Source.bypassEffects = true;
+            m_Source.bypassListenerEffects = true;
+            m_Source.bypassReverbZones = true;
 
-            m_HoverClip = CreateToneClip("FlatUI_Hover", 0.018f, 1380f, 0f, 0.055f, 180f);
-            m_ClickClip = CreateToneClip("FlatUI_Click", 0.040f, 960f, 1440f, 0.14f, 95f);
+            m_HoverClip = CreateToneClip("FlatUI_Hover", 0.032f, 1280f, 1920f, 0.28f, 65f);
+            m_ClickClip = CreateToneClip("FlatUI_Click", 0.065f, 880f, 1320f, 0.55f, 42f);
         }
 
         void OnDestroy()
@@ -48,6 +55,10 @@ namespace CardboardXR.Demos.FlatViewer
         {
             if (m_Source == null || m_ClickClip == null)
                 return;
+            // Deduplicate if both Button.onClick and IPointerClickHandler fire for one tap.
+            if (Time.unscaledTime - m_LastClickTime < 0.04f)
+                return;
+            m_LastClickTime = Time.unscaledTime;
             m_Source.PlayOneShot(m_ClickClip);
         }
 

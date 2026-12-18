@@ -123,5 +123,38 @@ namespace CardboardXR.Demos.FlatViewer.Tests
             Assert.IsFalse(FlatViewerDemo.IsValidStreamUrl("file:///etc/passwd"));
             Assert.IsFalse(FlatViewerDemo.IsValidStreamUrl("not a url"));
         }
+
+        [Test]
+        public void ClampBackgroundIndex_FallsBackToCinema()
+        {
+            Assert.AreEqual(FlatBackground.Void, FlatScreen.ClampBackgroundIndex(0));
+            Assert.AreEqual(FlatBackground.Passthrough, FlatScreen.ClampBackgroundIndex(FlatScreen.k_BackgroundCount - 1));
+            Assert.AreEqual(FlatBackground.Cinema, FlatScreen.ClampBackgroundIndex(-1));
+            Assert.AreEqual(FlatBackground.Cinema, FlatScreen.ClampBackgroundIndex(99));
+        }
+
+        [Test]
+        public void ComputeOneHandPinchScale_RespectsMinMaxAndDrag()
+        {
+            float baseScale = FlatScreen.ComputeOneHandPinchScale(1.0f, Vector2.zero);
+            Assert.AreEqual(1.0f, baseScale, 0.001f);
+            float bigger = FlatScreen.ComputeOneHandPinchScale(1.0f, new Vector2(100f, 100f));
+            Assert.Greater(bigger, 1.0f);
+            Assert.AreEqual(FlatScreen.k_MaxScale, FlatScreen.ComputeOneHandPinchScale(1.0f, new Vector2(5000f, 5000f)));
+            Assert.AreEqual(FlatScreen.k_MinScale, FlatScreen.ComputeOneHandPinchScale(1.0f, new Vector2(-5000f, -5000f)));
+        }
+
+        [Test]
+        public void EarphoneClickBridge_ParseCommand_MapsAllAliases()
+        {
+            Assert.AreEqual(EarphoneCommand.Click, EarphoneClickBridge.ParseCommand("click"));
+            Assert.AreEqual(EarphoneCommand.Click, EarphoneClickBridge.ParseCommand("PLAY"));
+            Assert.AreEqual(EarphoneCommand.Click, EarphoneClickBridge.ParseCommand("toggle"));
+            Assert.AreEqual(EarphoneCommand.Next, EarphoneClickBridge.ParseCommand("next"));
+            Assert.AreEqual(EarphoneCommand.Previous, EarphoneClickBridge.ParseCommand("prev"));
+            Assert.AreEqual(EarphoneCommand.Previous, EarphoneClickBridge.ParseCommand("previous"));
+            Assert.AreEqual(EarphoneCommand.None, EarphoneClickBridge.ParseCommand("unknown"));
+            Assert.AreEqual(EarphoneCommand.None, EarphoneClickBridge.ParseCommand(""));
+        }
     }
 }
