@@ -9,7 +9,7 @@ namespace CardboardXR.UI
     // the active part up to the value, and a handle. Clicking anywhere along it reports that point's
     // fraction (Clicked); the gaze pointer gives the clicked point's world position. The handle grows
     // a little while the gaze is on it. Built by M3.Slider.
-    public class M3Slider : MonoBehaviour, IPointerClickHandler, IPointerEnterHandler, IPointerExitHandler
+    public class M3Slider : MonoBehaviour, IPointerClickHandler, IPointerDownHandler, IDragHandler, IPointerEnterHandler, IPointerExitHandler
     {
         [SerializeField] RectTransform m_Track;
         [SerializeField] RectTransform m_Active;
@@ -63,12 +63,39 @@ namespace CardboardXR.UI
                 handleImg.color = M3Theme.Primary;
         }
 
-        public void OnPointerClick(PointerEventData eventData)
+        void ReportPointer(PointerEventData eventData)
         {
-            var local = m_Track.InverseTransformPoint(eventData.pointerCurrentRaycast.worldPosition);
+            if (m_Track == null)
+                return;
+            Vector3 worldPos = eventData.pointerCurrentRaycast.worldPosition;
+            Vector3 local;
+            if (worldPos.sqrMagnitude > 0.000001f)
+            {
+                local = m_Track.InverseTransformPoint(worldPos);
+            }
+            else if (RectTransformUtility.ScreenPointToLocalPointInRectangle(m_Track, eventData.position, eventData.pressEventCamera, out var pt))
+            {
+                local = pt;
+            }
+            else
+            {
+                return;
+            }
             var rect = m_Track.rect;
-            Clicked?.Invoke(Mathf.Clamp01((local.x - rect.xMin) / rect.width));
+            float w = rect.width > 0.0001f ? rect.width : m_Track.sizeDelta.x;
+            if (w <= 0.0001f)
+                return;
+            float xMin = rect.width > 0.0001f ? rect.xMin : -w * 0.5f;
+            float fraction = Mathf.Clamp01((local.x - xMin) / w);
+            Value = fraction;
+            Clicked?.Invoke(fraction);
         }
+
+        public void OnPointerDown(PointerEventData eventData) => ReportPointer(eventData);
+
+        public void OnDrag(PointerEventData eventData) => ReportPointer(eventData);
+
+        public void OnPointerClick(PointerEventData eventData) => ReportPointer(eventData);
 
         public void OnPointerEnter(PointerEventData eventData)
         {

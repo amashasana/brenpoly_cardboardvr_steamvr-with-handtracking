@@ -232,13 +232,14 @@ namespace CardboardXR.Demos.FlatViewer
             switch (bg)
             {
                 case FlatBackground.Rainforest:
-                    // 6 diagonal sunbeams streaming from canopy opening (az +78, el +58) down through tree ring.
-                    AddLightCone(verts, norms, uvs, tris, SphereDir(78f, 58f) * 14.5f, new Vector3(0.2f, -1.6f, 1.5f), 0.55f, 2.3f);
-                    AddLightCone(verts, norms, uvs, tris, SphereDir(70f, 54f) * 14.0f, new Vector3(-2.4f, -1.6f, 2.2f), 0.45f, 1.9f);
-                    AddLightCone(verts, norms, uvs, tris, SphereDir(86f, 60f) * 14.8f, new Vector3(2.8f, -1.6f, -0.5f), 0.48f, 2.1f);
-                    AddLightCone(verts, norms, uvs, tris, SphereDir(64f, 50f) * 13.8f, new Vector3(-3.8f, -1.5f, 4.0f), 0.40f, 1.7f);
-                    AddLightCone(verts, norms, uvs, tris, SphereDir(94f, 56f) * 14.5f, new Vector3(1.5f, -1.5f, -3.2f), 0.42f, 1.8f);
-                    AddLightCone(verts, norms, uvs, tris, SphereDir(76f, 64f) * 15.0f, new Vector3(-0.6f, -1.6f, -1.2f), 0.50f, 2.0f);
+                    // 7 diagonal sunbeams streaming from canopy opening (az +78, el +58) down through tree ring.
+                    AddLightCone(verts, norms, uvs, tris, SphereDir(78f, 58f) * 14.5f, new Vector3(0.2f, -1.6f, 1.5f), 0.85f, 3.6f);
+                    AddLightCone(verts, norms, uvs, tris, SphereDir(70f, 54f) * 14.0f, new Vector3(-2.4f, -1.6f, 2.2f), 0.72f, 3.0f);
+                    AddLightCone(verts, norms, uvs, tris, SphereDir(86f, 60f) * 14.8f, new Vector3(2.8f, -1.6f, -0.5f), 0.78f, 3.2f);
+                    AddLightCone(verts, norms, uvs, tris, SphereDir(64f, 50f) * 13.8f, new Vector3(-3.8f, -1.5f, 4.0f), 0.65f, 2.8f);
+                    AddLightCone(verts, norms, uvs, tris, SphereDir(94f, 56f) * 14.5f, new Vector3(1.5f, -1.5f, -3.2f), 0.68f, 2.9f);
+                    AddLightCone(verts, norms, uvs, tris, SphereDir(76f, 64f) * 15.0f, new Vector3(-0.6f, -1.6f, -1.2f), 0.76f, 3.1f);
+                    AddLightCone(verts, norms, uvs, tris, SphereDir(82f, 52f) * 14.2f, new Vector3(3.4f, -1.5f, 2.6f), 0.70f, 3.0f);
                     break;
 
                 case FlatBackground.Ocean:

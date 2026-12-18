@@ -680,16 +680,16 @@ namespace CardboardXR.Demos.FlatViewer
                     switch (m_Background)
                     {
                         case FlatBackground.Rainforest:
-                            rayColor = new Color(1.00f, 0.94f, 0.72f, 1f);
-                            rayIntensity = 0.24f;
+                            rayColor = new Color(1.00f, 0.96f, 0.74f, 1f);
+                            rayIntensity = 0.62f;
                             break;
                         case FlatBackground.Ocean:
-                            rayColor = new Color(1.00f, 0.90f, 0.68f, 1f);
-                            rayIntensity = 0.20f;
+                            rayColor = new Color(1.00f, 0.91f, 0.70f, 1f);
+                            rayIntensity = 0.28f;
                             break;
                         case FlatBackground.Sunset:
-                            rayColor = new Color(1.00f, 0.58f, 0.28f, 1f);
-                            rayIntensity = 0.24f;
+                            rayColor = new Color(1.00f, 0.60f, 0.30f, 1f);
+                            rayIntensity = 0.32f;
                             break;
                         case FlatBackground.FilmHall:
                             rayColor = new Color(0.86f, 0.90f, 1.00f, 1f);
@@ -721,6 +721,11 @@ namespace CardboardXR.Demos.FlatViewer
         public void RecenterProjectionOrigin()
         {
             m_OriginAnchored = false;
+        }
+
+        public void RefreshRayFade()
+        {
+            ApplyShaderState();
         }
 
         void UpdateScreenBounceLight(Transform head)

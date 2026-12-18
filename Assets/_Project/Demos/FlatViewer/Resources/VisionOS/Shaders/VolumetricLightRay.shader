@@ -79,15 +79,16 @@ Shader "CardboardXR/VolumetricLightRay"
                     return fixed4(0, 0, 0, 0);
 
                 // uv.y = 0 at the sun/light origin, 1 at the far diffused tail.
-                float axialIn = smoothstep(0.0, 0.14, i.uv.y);
-                float axialOut = smoothstep(1.0, 0.08, i.uv.y);
+                float axialIn = smoothstep(0.0, 0.08, i.uv.y);
+                float axialOut = smoothstep(1.0, 0.12, i.uv.y);
                 float axialFade = axialIn * axialOut;
 
                 // Soft Fresnel edge fade so cone sides never look sharp (zero pow).
                 float3 n = normalize(i.worldNormal + float3(0.0, 0.0001, 0.0));
                 float3 v = normalize(i.viewDir + float3(0.0, 0.0001, 0.0));
                 float fres = abs(dot(n, v));
-                float edgeSoft = fres * fres;
+                float f = saturate(fres * 1.15);
+                float edgeSoft = f * f;
 
                 // Gentle drifting dust/mist shimmer inside the volumetric beam.
                 float t = _Time.y;
