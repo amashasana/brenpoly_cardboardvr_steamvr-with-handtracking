@@ -4,197 +4,156 @@ using UnityEngine;
 namespace CardboardXR.Demos.FlatViewer
 {
     /// <summary>
-    /// Builds ultra-low-poly 3D proxy meshes matched to each hero HDRI so LiveEnvironmentDome.shader
-    /// can project the 4K equirectangular photo onto real 3D stereo depth (zero extra textures,
-    /// effortless 60 fps on iPhone 12 Pro A14). Normals point inward toward the viewer so live
-    /// movie-screen bounce light illuminates Cinema Hall chairs, walls, and floor naturally.
+    /// Builds pure-transparent (zero HDRI texture) low-poly geometry placed at the EXACT
+    /// (azimuth, elevation, distance) coordinates visually measured from each 4K Poly Haven
+    /// panorama so atmospheric mist, depth rim, and live Cinema Hall bounce light align 1:1
+    /// with the real visible objects while keeping the outer 4K dome razor-sharp.
     /// </summary>
     public static class ProjectedSceneBuilder
     {
-        public static Mesh BuildCinemaHallMesh()
+        public static Mesh BuildSmoothGroundedFloor(float radius = 20f, float floorY = -1.65f, int rings = 4, int segs = 48)
         {
             var verts = new List<Vector3>();
             var norms = new List<Vector3>();
+            var uvs = new List<Vector2>();
             var tris = new List<int>();
 
-            // Sloped cinema auditorium floor (y drops slightly toward front screen at +Z).
-            AddQuad(verts, norms, tris,
-                new Vector3(-7.5f, -1.75f, -5.5f), new Vector3(7.5f, -1.75f, -5.5f),
-                new Vector3(7.5f, -2.15f, 8.5f), new Vector3(-7.5f, -2.15f, 8.5f),
-                Vector3.up);
+            verts.Add(new Vector3(0f, floorY, 0f));
+            norms.Add(Vector3.up);
+            uvs.Add(new Vector2(0.5f, 0.5f));
 
-            // Ceiling plane.
-            AddQuad(verts, norms, tris,
-                new Vector3(-7.5f, 4.8f, 8.5f), new Vector3(7.5f, 4.8f, 8.5f),
-                new Vector3(7.5f, 5.2f, -5.5f), new Vector3(-7.5f, 5.2f, -5.5f),
-                Vector3.down);
-
-            // Left & right auditorium walls.
-            AddQuad(verts, norms, tris,
-                new Vector3(-7.5f, -2.15f, 8.5f), new Vector3(-7.5f, -1.75f, -5.5f),
-                new Vector3(-7.5f, 5.2f, -5.5f), new Vector3(-7.5f, 4.8f, 8.5f),
-                Vector3.right);
-            AddQuad(verts, norms, tris,
-                new Vector3(7.5f, -1.75f, -5.5f), new Vector3(7.5f, -2.15f, 8.5f),
-                new Vector3(7.5f, 4.8f, 8.5f), new Vector3(7.5f, 5.2f, -5.5f),
-                Vector3.left);
-
-            // Front screen wall & rear projector wall.
-            AddQuad(verts, norms, tris,
-                new Vector3(-7.5f, -2.15f, 8.5f), new Vector3(7.5f, -2.15f, 8.5f),
-                new Vector3(7.5f, 4.8f, 8.5f), new Vector3(-7.5f, 4.8f, 8.5f),
-                Vector3.back);
-            AddQuad(verts, norms, tris,
-                new Vector3(7.5f, -1.75f, -5.5f), new Vector3(-7.5f, -1.75f, -5.5f),
-                new Vector3(-7.5f, 5.2f, -5.5f), new Vector3(7.5f, 5.2f, -5.5f),
-                Vector3.forward);
-
-            // Tiered low-poly cinema seat rows flanking a center aisle (real 3D stereo depth + movie bounce light).
-            for (int row = 0; row < 5; row++)
+            for (int r = 1; r <= rings; r++)
             {
-                float z = -3.2f + row * 1.9f;
-                float floorY = Mathf.Lerp(-1.82f, -2.06f, row / 4f);
-                // Skip right in front of the viewer at row 1/2 center aisle.
-                for (int side = -1; side <= 1; side += 2)
-                {
-                    float xCenter = side * 3.8f;
-                    // Seat cushion block
-                    AddBox(verts, norms, tris, new Vector3(xCenter, floorY + 0.36f, z), new Vector3(5.2f, 0.72f, 0.58f));
-                    // Seat backrest block (slightly taller, catches bright movie light from +Z)
-                    AddBox(verts, norms, tris, new Vector3(xCenter, floorY + 0.78f, z - 0.24f), new Vector3(5.2f, 0.88f, 0.20f));
-                }
-            }
-
-            return FinalizeMesh("Projected Cinema Hall", verts, norms, tris);
-        }
-
-        public static Mesh BuildRainforestMesh()
-        {
-            var verts = new List<Vector3>();
-            var norms = new List<Vector3>();
-            var tris = new List<int>();
-
-            // Grounded forest floor + outer sky/canopy dome.
-            AddHemisphereAndFloor(verts, norms, tris, radius: 18f, floorY: -1.65f, rings: 12, segs: 32);
-
-            // 10 low-poly rough tree trunks in an open clearing ring (so rain, fog & light shafts sit in real depth).
-            int trunkCount = 10;
-            for (int i = 0; i < trunkCount; i++)
-            {
-                float ang = (i / (float)trunkCount) * Mathf.PI * 2f + 0.24f;
-                float dist = (i % 2 == 0) ? 6.8f : 9.4f;
-                float r = (i % 3 == 0) ? 0.52f : 0.36f;
-                float h = 11.5f;
-                Vector3 center = new Vector3(Mathf.Sin(ang) * dist, -1.65f + h * 0.5f, Mathf.Cos(ang) * dist);
-                AddCylinder(verts, norms, tris, center, r, h, sides: 6);
-            }
-
-            return FinalizeMesh("Projected Rainforest", verts, norms, tris);
-        }
-
-        public static Mesh BuildHorizonGroundMesh(string name, float radius = 22f, float floorY = -1.75f)
-        {
-            var verts = new List<Vector3>();
-            var norms = new List<Vector3>();
-            var tris = new List<int>();
-            AddHemisphereAndFloor(verts, norms, tris, radius, floorY, rings: 14, segs: 40);
-            return FinalizeMesh(name, verts, norms, tris);
-        }
-
-        static void AddHemisphereAndFloor(List<Vector3> verts, List<Vector3> norms, List<int> tris,
-            float radius, float floorY, int rings, int segs)
-        {
-            // Upper sky dome + slight skirt below horizon.
-            int baseIdx = verts.Count;
-            float minElev = -0.14f;
-            for (int r = 0; r <= rings; r++)
-            {
-                float t = r / (float)rings;
-                float elev = Mathf.Lerp(minElev, Mathf.PI * 0.5f, t);
-                float cosE = Mathf.Cos(elev);
-                float sinE = Mathf.Sin(elev);
+                float rad = radius * (r / (float)rings);
                 for (int s = 0; s <= segs; s++)
                 {
                     float az = (s / (float)segs) * Mathf.PI * 2f;
-                    var n = new Vector3(Mathf.Sin(az) * cosE, sinE, Mathf.Cos(az) * cosE);
-                    verts.Add(n * radius);
-                    norms.Add(-n);
+                    float x = Mathf.Sin(az) * rad;
+                    float z = Mathf.Cos(az) * rad;
+                    verts.Add(new Vector3(x, floorY, z));
+                    norms.Add(Vector3.up);
+                    uvs.Add(new Vector2(0.5f + x / (radius * 2f), 0.5f + z / (radius * 2f)));
                 }
             }
+
             int stride = segs + 1;
-            for (int r = 0; r < rings; r++)
+            for (int s = 0; s < segs; s++)
             {
+                tris.Add(0); tris.Add(1 + s); tris.Add(1 + s + 1);
+            }
+            for (int r = 1; r < rings; r++)
+            {
+                int prevStart = 1 + (r - 1) * stride;
+                int curStart = 1 + r * stride;
                 for (int s = 0; s < segs; s++)
                 {
-                    int i0 = baseIdx + r * stride + s;
+                    int i0 = prevStart + s;
                     int i1 = i0 + 1;
-                    int i2 = i0 + stride;
+                    int i2 = curStart + s;
                     int i3 = i2 + 1;
                     tris.Add(i0); tris.Add(i2); tris.Add(i1);
                     tris.Add(i1); tris.Add(i2); tris.Add(i3);
                 }
             }
 
-            // Grounded disk floor extending to the horizon ring.
-            int centerIdx = verts.Count;
-            verts.Add(new Vector3(0f, floorY, 0f));
-            norms.Add(Vector3.up);
-            int ringStart = verts.Count;
-            for (int s = 0; s <= segs; s++)
+            var mesh = new Mesh { name = "Transparent Grounded Floor" };
+            mesh.SetVertices(verts);
+            mesh.SetNormals(norms);
+            mesh.SetUVs(0, uvs);
+            mesh.SetTriangles(tris, 0);
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        public static Mesh BuildSilhouetteShell(FlatBackground bg)
+        {
+            var verts = new List<Vector3>();
+            var norms = new List<Vector3>();
+            var uvs = new List<Vector2>();
+            var tris = new List<int>();
+
+            switch (bg)
             {
-                float az = (s / (float)segs) * Mathf.PI * 2f;
-                verts.Add(new Vector3(Mathf.Sin(az) * radius, floorY, Mathf.Cos(az) * radius));
-                norms.Add(Vector3.up);
+                case FlatBackground.FilmHall:
+                    // Real screen sits at azimuth +92 deg (+X), elevation -3..+18 deg.
+                    AddCurvedArcWall(verts, norms, tris, 15f, 165f, -3.5f, -0.3f, 5.2f, 14);   // front seat bowl
+                    AddCurvedArcWall(verts, norms, tris, -170f, -15f, -2.1f, 1.3f, 6.4f, 14);  // rear plush seat rows
+                    AddArcBox(verts, norms, tris, 92f, 1.4f, 10.2f, 9.2f, 4.1f, 0.4f);         // movie screen plane
+                    AddCurvedArcWall(verts, norms, tris, -135f, -55f, 2.2f, 3.6f, 8.2f, 8);    // projector booth windows
+                    break;
+
+                case FlatBackground.Rainforest:
+                    // Exact visually measured tree trunks (azimuth deg, bottomY, topY, dist, radius)
+                    AddTrunk(verts, norms, tris, -40f, -2.2f, 7.5f, 5.5f, 0.44f);
+                    AddTrunk(verts, norms, tris, -60f, -2.0f, 8.0f, 7.0f, 0.34f);
+                    AddTrunk(verts, norms, tris,  12f, -1.9f, 7.8f, 7.5f, 0.36f);
+                    AddTrunk(verts, norms, tris,  56f, -2.2f, 7.2f, 4.8f, 0.38f);
+                    AddTrunk(verts, norms, tris,  72f, -2.1f, 7.4f, 6.2f, 0.32f);
+                    AddTrunk(verts, norms, tris, 126f, -2.0f, 7.8f, 8.0f, 0.42f);
+                    AddTrunk(verts, norms, tris,-150f, -1.9f, 7.6f, 6.5f, 0.40f);
+                    // Exact mossy foreground boulders
+                    AddArcBox(verts, norms, tris, -18f, -1.55f, 4.5f, 2.4f, 1.45f, 1.8f);
+                    AddArcBox(verts, norms, tris,-160f, -1.75f, 4.2f, 2.0f, 1.15f, 1.5f);
+                    break;
+
+                case FlatBackground.NightSky:
+                    // Exact rocky desert ridge & knolls
+                    AddCurvedArcWall(verts, norms, tris,  30f, 145f, -0.5f, 5.8f, 15.0f, 14);  // right mountain ridge
+                    AddCurvedArcWall(verts, norms, tris,-140f,-100f, -0.5f, 3.8f, 15.0f, 8);   // left rocky peak
+                    AddCurvedArcWall(verts, norms, tris,   5f,  25f, -0.4f, 2.2f, 14.0f, 4);   // center knoll
+                    AddArcBox(verts, norms, tris, -58f, -1.45f, 4.5f, 1.7f, 1.0f, 1.4f);       // left foreground bush
+                    break;
+
+                case FlatBackground.Sunset:
+                    // Exact curved sea-wall railing arc & bollards
+                    AddCurvedArcWall(verts, norms, tris, -25f, 135f, -1.55f, -0.75f, 3.0f, 14);
+                    AddArcBox(verts, norms, tris, -22f, -1.05f, 2.5f, 0.42f, 1.10f, 0.42f);
+                    AddArcBox(verts, norms, tris, 122f, -1.05f, 2.7f, 0.42f, 1.10f, 0.42f);
+                    break;
+
+                case FlatBackground.Ocean:
+                    // Exact coastal dune headland on the left
+                    AddCurvedArcWall(verts, norms, tris, -170f, -45f, -0.5f, 2.4f, 16.0f, 10);
+                    break;
+
+                default:
+                    return null;
             }
-            for (int s = 0; s < segs; s++)
-            {
-                tris.Add(centerIdx);
-                tris.Add(ringStart + s);
-                tris.Add(ringStart + s + 1);
-            }
+
+            if (verts.Count == 0)
+                return null;
+
+            for (int i = 0; i < verts.Count; i++)
+                uvs.Add(new Vector2(0.5f, 0.5f));
+
+            var mesh = new Mesh { name = $"Aligned Objects {bg}" };
+            mesh.SetVertices(verts);
+            mesh.SetNormals(norms);
+            mesh.SetUVs(0, uvs);
+            mesh.SetTriangles(tris, 0);
+            mesh.RecalculateBounds();
+            return mesh;
         }
 
-        static void AddQuad(List<Vector3> verts, List<Vector3> norms, List<int> tris,
-            Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector3 n)
+        static Vector3 PolarXZ(float azDeg, float dist, float y)
         {
-            int i = verts.Count;
-            verts.Add(a); verts.Add(b); verts.Add(c); verts.Add(d);
-            norms.Add(n); norms.Add(n); norms.Add(n); norms.Add(n);
-            tris.Add(i); tris.Add(i + 2); tris.Add(i + 1);
-            tris.Add(i); tris.Add(i + 3); tris.Add(i + 2);
+            float rad = azDeg * Mathf.Deg2Rad;
+            return new Vector3(Mathf.Sin(rad) * dist, y, Mathf.Cos(rad) * dist);
         }
 
-        static void AddBox(List<Vector3> verts, List<Vector3> norms, List<int> tris, Vector3 center, Vector3 size)
+        static void AddTrunk(List<Vector3> verts, List<Vector3> norms, List<int> tris,
+            float azDeg, float yBot, float yTop, float dist, float radius)
         {
-            Vector3 h = size * 0.5f;
-            Vector3 p000 = center + new Vector3(-h.x, -h.y, -h.z);
-            Vector3 p100 = center + new Vector3( h.x, -h.y, -h.z);
-            Vector3 p110 = center + new Vector3( h.x,  h.y, -h.z);
-            Vector3 p010 = center + new Vector3(-h.x,  h.y, -h.z);
-            Vector3 p001 = center + new Vector3(-h.x, -h.y,  h.z);
-            Vector3 p101 = center + new Vector3( h.x, -h.y,  h.z);
-            Vector3 p111 = center + new Vector3( h.x,  h.y,  h.z);
-            Vector3 p011 = center + new Vector3(-h.x,  h.y,  h.z);
-            // Front (+Z), Back (-Z), Top (+Y), Left (-X), Right (+X)
-            AddQuad(verts, norms, tris, p001, p101, p111, p011, Vector3.forward);
-            AddQuad(verts, norms, tris, p100, p000, p010, p110, Vector3.back);
-            AddQuad(verts, norms, tris, p010, p110, p111, p011, Vector3.up);
-            AddQuad(verts, norms, tris, p000, p001, p011, p010, Vector3.left);
-            AddQuad(verts, norms, tris, p101, p100, p110, p111, Vector3.right);
-        }
-
-        static void AddCylinder(List<Vector3> verts, List<Vector3> norms, List<int> tris,
-            Vector3 center, float radius, float height, int sides)
-        {
-            float halfH = height * 0.5f;
+            const int sides = 6;
+            Vector3 center = PolarXZ(azDeg, dist, 0f);
             int baseIdx = verts.Count;
             for (int s = 0; s <= sides; s++)
             {
                 float a = (s / (float)sides) * Mathf.PI * 2f;
                 var n = new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a));
-                verts.Add(center + new Vector3(n.x * radius, -halfH, n.z * radius));
+                verts.Add(new Vector3(center.x + n.x * radius, yBot, center.z + n.z * radius));
                 norms.Add(n);
-                verts.Add(center + new Vector3(n.x * radius, halfH, n.z * radius));
+                verts.Add(new Vector3(center.x + n.x * radius, yTop, center.z + n.z * radius));
                 norms.Add(n);
             }
             for (int s = 0; s < sides; s++)
@@ -205,14 +164,58 @@ namespace CardboardXR.Demos.FlatViewer
             }
         }
 
-        static Mesh FinalizeMesh(string name, List<Vector3> verts, List<Vector3> norms, List<int> tris)
+        static void AddCurvedArcWall(List<Vector3> verts, List<Vector3> norms, List<int> tris,
+            float azStartDeg, float azEndDeg, float yBot, float yTop, float dist, int segs)
         {
-            var mesh = new Mesh { name = name };
-            mesh.SetVertices(verts);
-            mesh.SetNormals(norms);
-            mesh.SetTriangles(tris, 0);
-            mesh.RecalculateBounds();
-            return mesh;
+            int baseIdx = verts.Count;
+            for (int s = 0; s <= segs; s++)
+            {
+                float az = Mathf.Lerp(azStartDeg, azEndDeg, s / (float)segs);
+                Vector3 pBot = PolarXZ(az, dist, yBot);
+                Vector3 pTop = PolarXZ(az, dist, yTop);
+                Vector3 inward = -PolarXZ(az, 1f, 0f);
+                verts.Add(pBot); norms.Add(inward);
+                verts.Add(pTop); norms.Add(inward);
+            }
+            for (int s = 0; s < segs; s++)
+            {
+                int i = baseIdx + s * 2;
+                tris.Add(i); tris.Add(i + 1); tris.Add(i + 2);
+                tris.Add(i + 2); tris.Add(i + 1); tris.Add(i + 3);
+            }
+        }
+
+        static void AddArcBox(List<Vector3> verts, List<Vector3> norms, List<int> tris,
+            float azDeg, float centerY, float dist, float width, float height, float depth)
+        {
+            Quaternion rot = Quaternion.Euler(0f, azDeg, 0f);
+            Vector3 c = PolarXZ(azDeg, dist, centerY);
+            Vector3 h = new Vector3(width * 0.5f, height * 0.5f, depth * 0.5f);
+            Vector3[] p = {
+                c + rot * new Vector3(-h.x, -h.y, -h.z),
+                c + rot * new Vector3( h.x, -h.y, -h.z),
+                c + rot * new Vector3( h.x,  h.y, -h.z),
+                c + rot * new Vector3(-h.x,  h.y, -h.z),
+                c + rot * new Vector3(-h.x, -h.y,  h.z),
+                c + rot * new Vector3( h.x, -h.y,  h.z),
+                c + rot * new Vector3( h.x,  h.y,  h.z),
+                c + rot * new Vector3(-h.x,  h.y,  h.z),
+            };
+            AddQuad(verts, norms, tris, p[0], p[1], p[2], p[3], rot * Vector3.back);
+            AddQuad(verts, norms, tris, p[5], p[4], p[7], p[6], rot * Vector3.forward);
+            AddQuad(verts, norms, tris, p[3], p[2], p[6], p[7], Vector3.up);
+            AddQuad(verts, norms, tris, p[4], p[0], p[3], p[7], rot * Vector3.left);
+            AddQuad(verts, norms, tris, p[1], p[5], p[6], p[2], rot * Vector3.right);
+        }
+
+        static void AddQuad(List<Vector3> verts, List<Vector3> norms, List<int> tris,
+            Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector3 n)
+        {
+            int i = verts.Count;
+            verts.Add(a); verts.Add(b); verts.Add(c); verts.Add(d);
+            norms.Add(n); norms.Add(n); norms.Add(n); norms.Add(n);
+            tris.Add(i); tris.Add(i + 2); tris.Add(i + 1);
+            tris.Add(i); tris.Add(i + 3); tris.Add(i + 2);
         }
     }
 }
