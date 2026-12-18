@@ -27,7 +27,7 @@ namespace CardboardXR.Demos.FlatViewer
         const float k_LightGlassOpacity = 0.82f;
 
         static readonly Vector2 k_LibrarySize = new(600f, 536f);
-        static readonly Vector2 k_ControlsSize = new(600f, 476f);
+        static readonly Vector2 k_ControlsSize = new(600f, 544f);
 
         [SerializeField] FlatScreen m_Screen;
         [SerializeField] string[] m_Bundled = { "Sample_360.mp4", "Sample_180_sbs.mp4" };
@@ -36,6 +36,8 @@ namespace CardboardXR.Demos.FlatViewer
         VideoPlayer m_Player;
         RenderTexture m_Texture;
         LocalVideoPicker m_Picker;
+        FlatViewerFeedback m_Feedback;
+        TouchScreenKeyboard m_UrlKeyboard;
         Coroutine m_Download;
 
         List<VideoEntry> m_Library = new();
@@ -43,6 +45,8 @@ namespace CardboardXR.Demos.FlatViewer
         int m_Current = -1;
         int m_Wanted = -1;
         int m_Page;
+        string m_LibraryNotice;
+        float m_LibraryNoticeUntil;
         bool m_ShowingLibrary;
         bool m_ControlsShown;
         bool m_SavedPassthrough;
@@ -60,11 +64,15 @@ namespace CardboardXR.Demos.FlatViewer
         TMP_Text m_Time;
         M3Button m_Play;
         M3Slider m_Seek;
+        M3Slider m_DimSlider;
+        TMP_Text m_DimLabel;
+        TMP_Text m_DimValue;
         M3Button m_BgButton;
         M3Button m_MoveButton;
         M3Button m_SizeLabelButton;
         M3Button m_CurveButton;
         TMP_Text m_PageLabel;
+        TMP_Text m_NoticeLabel;
         M3Button m_PreviousPage;
         M3Button m_NextPage;
         TMP_Text m_EmptyMessage;
@@ -83,7 +91,16 @@ namespace CardboardXR.Demos.FlatViewer
             m_Player.renderMode = VideoRenderMode.RenderTexture;
             m_Player.isLooping = true;
             m_Player.skipOnDrop = true;
-            m_Player.audioOutputMode = VideoAudioOutputMode.Direct;
+            if (m_Screen.ScreenAudioSource != null)
+            {
+                m_Player.audioOutputMode = VideoAudioOutputMode.AudioSource;
+                m_Player.EnableAudioTrack(0, true);
+                m_Player.SetTargetAudioSource(0, m_Screen.ScreenAudioSource);
+            }
+            else
+            {
+                m_Player.audioOutputMode = VideoAudioOutputMode.Direct;
+            }
             m_Player.prepareCompleted += OnPrepared;
             m_Player.errorReceived += OnError;
             m_Screen.ScreenClicked += OnScreenClicked;
@@ -97,6 +114,7 @@ namespace CardboardXR.Demos.FlatViewer
                 m_Core.Boundary.DisableScanning = true;
             }
 
+            m_Feedback = GetComponent<FlatViewerFeedback>() ?? gameObject.AddComponent<FlatViewerFeedback>();
             m_Picker = GetComponent<LocalVideoPicker>() ?? gameObject.AddComponent<LocalVideoPicker>();
             m_Screen.ResetPosition(m_Core.Head);
             BuildPanel();
@@ -110,6 +128,11 @@ namespace CardboardXR.Demos.FlatViewer
             {
                 StopCoroutine(m_Download);
                 m_Download = null;
+            }
+            if (m_UrlKeyboard != null)
+            {
+                m_UrlKeyboard.active = false;
+                m_UrlKeyboard = null;
             }
             M3Theme.ThemeChanged -= ApplyThemeColors;
             if (m_Player != null)
@@ -152,6 +175,7 @@ namespace CardboardXR.Demos.FlatViewer
         {
             if (m_Core == null)
                 return;
+            PollUrlKeyboard();
             if (m_ShowingLibrary)
                 UpdateLibraryLabels();
             else if (m_ControlsShown)
@@ -357,6 +381,63 @@ namespace CardboardXR.Demos.FlatViewer
             });
         }
 
+        void OpenUrlPrompt()
+        {
+            if (m_UrlKeyboard != null && m_UrlKeyboard.active)
+                return;
+            m_UrlKeyboard = TouchScreenKeyboard.Open("", TouchScreenKeyboardType.URL, false, false, false, false,
+                "Paste .mp4 or .m3u8 URL");
+        }
+
+        void PollUrlKeyboard()
+        {
+            if (m_UrlKeyboard == null)
+                return;
+            var status = m_UrlKeyboard.status;
+            if (status == TouchScreenKeyboard.Status.Visible)
+                return;
+            var raw = status == TouchScreenKeyboard.Status.Done ? m_UrlKeyboard.text?.Trim() : null;
+            m_UrlKeyboard = null;
+            if (string.IsNullOrEmpty(raw))
+                return;
+            if (!IsValidStreamUrl(raw))
+            {
+                m_LibraryNotice = "Use http:// or https:// (.mp4 / .m3u8)";
+                m_LibraryNoticeUntil = Time.unscaledTime + 4f;
+                Debug.LogWarning($"[FlatViewer] Rejected invalid stream URL: {raw}");
+                return;
+            }
+            PlayStreamUrl(raw);
+        }
+
+        void PlayStreamUrl(string url)
+        {
+            var title = "Stream";
+            if (System.Uri.TryCreate(url, System.UriKind.Absolute, out var uri))
+            {
+                var leaf = System.IO.Path.GetFileName(uri.LocalPath);
+                title = string.IsNullOrEmpty(leaf) ? uri.Host : leaf;
+            }
+            var entry = new VideoEntry
+            {
+                Title = title,
+                Url = url,
+                Format = VideoFormat.FromFileName(title),
+                Status = "Connecting...",
+            };
+            m_Library.Insert(0, entry);
+            m_Page = 0;
+            Play(0);
+        }
+
+        public static bool IsValidStreamUrl(string url)
+        {
+            if (string.IsNullOrWhiteSpace(url))
+                return false;
+            return System.Uri.TryCreate(url.Trim(), System.UriKind.Absolute, out var uri)
+                && (uri.Scheme == System.Uri.UriSchemeHttp || uri.Scheme == System.Uri.UriSchemeHttps);
+        }
+
         void ShowLibrary()
         {
             m_ShowingLibrary = true;
@@ -420,6 +501,10 @@ namespace CardboardXR.Demos.FlatViewer
                 m_SizeLabelButton.Text = $"{m_Screen.Scale:F1}x";
             if (m_CurveButton != null)
                 m_CurveButton.Text = FlatScreen.CurvatureLabel(m_Screen.Curvature);
+            if (m_DimSlider != null && Mathf.Abs(m_DimSlider.Value - m_Screen.EnvironmentDim) > 0.001f)
+                m_DimSlider.Value = m_Screen.EnvironmentDim;
+            if (m_DimValue != null)
+                m_DimValue.text = $"{Mathf.RoundToInt(m_Screen.EnvironmentDim * 100f)}%";
         }
 
         void UpdateLibraryLabels()
@@ -427,6 +512,15 @@ namespace CardboardXR.Demos.FlatViewer
             var pages = Mathf.Max(1, (m_Library.Count + k_EntriesPerPage - 1) / k_EntriesPerPage);
             m_Page = Mathf.Clamp(m_Page, 0, pages - 1);
             m_PageLabel.text = $"{m_Page + 1} of {pages}";
+            var showNotice = m_LibraryNotice != null && Time.unscaledTime < m_LibraryNoticeUntil;
+            if (!showNotice)
+                m_LibraryNotice = null;
+            if (m_NoticeLabel != null)
+            {
+                m_NoticeLabel.gameObject.SetActive(showNotice);
+                if (showNotice)
+                    m_NoticeLabel.text = m_LibraryNotice;
+            }
             m_PreviousPage.Interactable = m_Page > 0;
             m_NextPage.Interactable = m_Page < pages - 1;
             m_EmptyMessage.gameObject.SetActive(m_Library.Count == 0);
@@ -462,8 +556,17 @@ namespace CardboardXR.Demos.FlatViewer
                 m_Time.color = M3Theme.OnSurfaceVariant;
             if (m_PageLabel != null)
                 m_PageLabel.color = M3Theme.OnSurfaceVariant;
+            if (m_NoticeLabel != null) m_NoticeLabel.color = M3Theme.OnSurfaceVariant;
             if (m_EmptyMessage != null)
                 m_EmptyMessage.color = M3Theme.OnSurfaceVariant;
+            if (m_DimLabel != null)
+                m_DimLabel.color = M3Theme.OnSurfaceVariant;
+            if (m_DimValue != null)
+                m_DimValue.color = M3Theme.OnSurfaceVariant;
+            if (m_Seek != null)
+                m_Seek.ApplyTheme();
+            if (m_DimSlider != null)
+                m_DimSlider.ApplyTheme();
             foreach (var (_, supporting) in m_EntryButtons)
             {
                 if (supporting != null)
@@ -479,7 +582,10 @@ namespace CardboardXR.Demos.FlatViewer
         T Track<T>(T btn) where T : M3Button
         {
             if (btn != null)
+            {
                 m_AllButtons.Add(btn);
+                m_Feedback?.Attach(btn, scaleOnHover: true);
+            }
             return btn;
         }
 
@@ -503,9 +609,10 @@ namespace CardboardXR.Demos.FlatViewer
 
             // Library Page (reuses VideoLibrary & LocalVideoPicker from 360 Video)
             m_LibraryPage = WorldUi.CreateGroup("Library", m_Panel);
-            m_Header = M3.Text("Header", m_LibraryPage, "Flat Viewer", M3Theme.Type.TitleLarge, new Vector2(-130f, 220f), new Vector2(290f, 32f),
+            m_Header = M3.Text("Header", m_LibraryPage, "Flat Viewer", M3Theme.Type.TitleLarge, new Vector2(-176f, 220f), new Vector2(200f, 32f),
                 alignment: TextAlignmentOptions.Left);
-            Track(M3.Button("AddVideo", m_LibraryPage, "Add Video", M3Button.Variant.Tonal, new Vector2(124f, 220f), PickLocalVideo, width: 136f));
+            Track(M3.Button("StreamUrl", m_LibraryPage, "URL", M3Button.Variant.Outlined, new Vector2(18f, 220f), OpenUrlPrompt, width: 92f));
+            Track(M3.Button("AddVideo", m_LibraryPage, "Add Video", M3Button.Variant.Tonal, new Vector2(142f, 220f), PickLocalVideo, width: 136f));
             Track(M3.IconButton("Refresh", m_LibraryPage, "refresh", M3Button.Variant.Text, new Vector2(248f, 220f), () =>
             {
                 Refresh();
@@ -522,6 +629,11 @@ namespace CardboardXR.Demos.FlatViewer
             m_EmptyMessage = M3.Text("Empty", m_LibraryPage,
                 "No videos yet.\n\nTap Add Video to pick an MP4, MOV, M4V, or WEBM from Files, or copy files into the app's Videos folder via Finder/adb.",
                 M3Theme.Type.BodyMedium, new Vector2(0f, 16f), new Vector2(520f, 200f), M3Theme.OnSurfaceVariant);
+            m_NoticeLabel = M3.Text("Notice", m_LibraryPage, "", M3Theme.Type.BodyMedium, new Vector2(0f, -167f), new Vector2(520f, 22f),
+                M3Theme.OnSurfaceVariant);
+            m_NoticeLabel.textWrappingMode = TextWrappingModes.NoWrap;
+            m_NoticeLabel.overflowMode = TextOverflowModes.Ellipsis;
+            m_NoticeLabel.gameObject.SetActive(false);
             m_PreviousPage = Track(M3.IconButton("Previous page", m_LibraryPage, "chevron_left", M3Button.Variant.Text, new Vector2(-86f, -212f),
                 () => { m_Page--; UpdateLibraryLabels(); }));
             m_PageLabel = M3.Text("Page", m_LibraryPage, "", M3Theme.Type.BodyMedium, new Vector2(0f, -212f), new Vector2(100f, 24f),
@@ -529,43 +641,57 @@ namespace CardboardXR.Demos.FlatViewer
             m_NextPage = Track(M3.IconButton("Next page", m_LibraryPage, "chevron_right", M3Button.Variant.Text, new Vector2(86f, -212f),
                 () => { m_Page++; UpdateLibraryLabels(); }));
 
-            // Controls Page (symmetric 24dp top/bottom margins inside 600x476)
+            // Controls Page (symmetric 24dp top/bottom margins inside 600x544)
             m_ControlsPage = WorldUi.CreateGroup("Controls", m_Panel);
-            m_Title = M3.Text("Title", m_ControlsPage, "", M3Theme.Type.TitleMedium, new Vector2(0f, 202f), new Vector2(552f, 24f));
+            m_Title = M3.Text("Title", m_ControlsPage, "", M3Theme.Type.TitleMedium, new Vector2(0f, 236f), new Vector2(552f, 24f));
             m_Title.textWrappingMode = TextWrappingModes.NoWrap;
-            m_InfoLine = M3.Text("Info", m_ControlsPage, "", M3Theme.Type.BodyMedium, new Vector2(0f, 178f), new Vector2(552f, 20f),
+            m_InfoLine = M3.Text("Info", m_ControlsPage, "", M3Theme.Type.BodyMedium, new Vector2(0f, 212f), new Vector2(552f, 20f),
                 M3Theme.OnSurfaceVariant);
-            m_Seek = M3.Slider("Seek", m_ControlsPage, new Vector2(0f, 136f), 552f);
+            m_Seek = M3.Slider("Seek", m_ControlsPage, new Vector2(0f, 170f), 552f);
             m_Seek.Clicked += fraction =>
             {
                 if (m_ActiveEntry != null && m_Player.isPrepared)
                     SeekTo(fraction * m_Player.length);
             };
-            // Placed cleanly below the 56dp Seek hit box ([108, 164]) with no rect overlap.
-            m_Time = M3.Text("Time", m_ControlsPage, "", M3Theme.Type.BodyMedium, new Vector2(0f, 94f), new Vector2(552f, 20f),
+            m_Feedback?.Attach(m_Seek, scaleOnHover: false);
+            // Placed cleanly below the 56dp Seek hit box ([142, 198]) with no rect overlap.
+            m_Time = M3.Text("Time", m_ControlsPage, "", M3Theme.Type.BodyMedium, new Vector2(0f, 128f), new Vector2(552f, 20f),
                 M3Theme.OnSurfaceVariant);
 
-            Track(M3.IconButton("Back 10 s", m_ControlsPage, "replay_10", M3Button.Variant.Tonal, new Vector2(-100f, 38f),
+            Track(M3.IconButton("Back 10 s", m_ControlsPage, "replay_10", M3Button.Variant.Tonal, new Vector2(-100f, 72f),
                 () => Skip(-k_SkipSeconds)));
-            m_Play = Track(M3.IconButton("Play", m_ControlsPage, "play_arrow", M3Button.Variant.Filled, new Vector2(0f, 38f), TogglePlay, 80f));
-            Track(M3.IconButton("Ahead 10 s", m_ControlsPage, "forward_10", M3Button.Variant.Tonal, new Vector2(100f, 38f),
+            m_Play = Track(M3.IconButton("Play", m_ControlsPage, "play_arrow", M3Button.Variant.Filled, new Vector2(0f, 72f), TogglePlay, 80f));
+            Track(M3.IconButton("Ahead 10 s", m_ControlsPage, "forward_10", M3Button.Variant.Tonal, new Vector2(100f, 72f),
                 () => Skip(k_SkipSeconds)));
 
             // Row 1: Library, Next, Move/Place
-            Track(M3.Button("Library", m_ControlsPage, "Library", M3Button.Variant.Tonal, new Vector2(-180f, -50f), ShowLibrary, "video_library", 168f));
-            Track(M3.Button("Next", m_ControlsPage, "Next", M3Button.Variant.Tonal, new Vector2(0f, -50f), Next, "skip_next", 168f));
-            m_MoveButton = Track(M3.Button("Move", m_ControlsPage, "Move", M3Button.Variant.Tonal, new Vector2(180f, -50f), ToggleMove, "open_with", 168f));
+            Track(M3.Button("Library", m_ControlsPage, "Library", M3Button.Variant.Tonal, new Vector2(-180f, -16f), ShowLibrary, "video_library", 168f));
+            Track(M3.Button("Next", m_ControlsPage, "Next", M3Button.Variant.Tonal, new Vector2(0f, -16f), Next, "skip_next", 168f));
+            m_MoveButton = Track(M3.Button("Move", m_ControlsPage, "Move", M3Button.Variant.Tonal, new Vector2(180f, -16f), ToggleMove, "open_with", 168f));
 
             // Row 2: Smaller, Reset Size, Larger, Curve (Flat / 25% / 50% / 75% / Wrap)
-            Track(M3.Button("SizeDown", m_ControlsPage, "Smaller", M3Button.Variant.Outlined, new Vector2(-198f, -118f), () => AdjustScale(-k_ScaleStep), width: 124f));
-            m_SizeLabelButton = Track(M3.Button("SizeReset", m_ControlsPage, "1.0x", M3Button.Variant.Outlined, new Vector2(-66f, -118f), ResetScreen, width: 124f));
-            Track(M3.Button("SizeUp", m_ControlsPage, "Larger", M3Button.Variant.Outlined, new Vector2(66f, -118f), () => AdjustScale(k_ScaleStep), width: 124f));
-            m_CurveButton = Track(M3.Button("Curve", m_ControlsPage, FlatScreen.CurvatureLabel(FlatScreen.k_DefaultCurvature), M3Button.Variant.Outlined, new Vector2(198f, -118f), CycleCurvature, width: 124f));
+            Track(M3.Button("SizeDown", m_ControlsPage, "Smaller", M3Button.Variant.Outlined, new Vector2(-198f, -84f), () => AdjustScale(-k_ScaleStep), width: 124f));
+            m_SizeLabelButton = Track(M3.Button("SizeReset", m_ControlsPage, "1.0x", M3Button.Variant.Outlined, new Vector2(-66f, -84f), ResetScreen, width: 124f));
+            Track(M3.Button("SizeUp", m_ControlsPage, "Larger", M3Button.Variant.Outlined, new Vector2(66f, -84f), () => AdjustScale(k_ScaleStep), width: 124f));
+            m_CurveButton = Track(M3.Button("Curve", m_ControlsPage, FlatScreen.CurvatureLabel(FlatScreen.k_DefaultCurvature), M3Button.Variant.Outlined, new Vector2(198f, -84f), CycleCurvature, width: 124f));
 
             // Row 3: Prev BG, Environment Name (tap cycles next), Next BG
-            Track(M3.IconButton("PrevBg", m_ControlsPage, "chevron_left", M3Button.Variant.Tonal, new Vector2(-232f, -186f), () => StepBackground(-1)));
-            m_BgButton = Track(M3.Button("Background", m_ControlsPage, "Wooden Lounge", M3Button.Variant.Tonal, new Vector2(0f, -186f), () => StepBackground(1), width: 392f));
-            Track(M3.IconButton("NextBg", m_ControlsPage, "chevron_right", M3Button.Variant.Tonal, new Vector2(232f, -186f), () => StepBackground(1)));
+            Track(M3.IconButton("PrevBg", m_ControlsPage, "chevron_left", M3Button.Variant.Tonal, new Vector2(-232f, -152f), () => StepBackground(-1)));
+            m_BgButton = Track(M3.Button("Background", m_ControlsPage, "Wooden Lounge", M3Button.Variant.Tonal, new Vector2(0f, -152f), () => StepBackground(1), width: 392f));
+            Track(M3.IconButton("NextBg", m_ControlsPage, "chevron_right", M3Button.Variant.Tonal, new Vector2(232f, -152f), () => StepBackground(1)));
+
+            // Row 4: Cinema Theater Dimming Slider (dim the 4K environment while watching)
+            m_DimLabel = M3.Text("DimLabel", m_ControlsPage, "Dim", M3Theme.Type.BodyMedium, new Vector2(-240f, -220f), new Vector2(68f, 24f),
+                M3Theme.OnSurfaceVariant, TextAlignmentOptions.Left);
+            m_DimSlider = M3.Slider("Dim", m_ControlsPage, new Vector2(0f, -220f), 392f);
+            m_DimSlider.Clicked += fraction =>
+            {
+                m_Screen.SetEnvironmentDim(fraction);
+                UpdateControls();
+            };
+            m_Feedback?.Attach(m_DimSlider, scaleOnHover: false);
+            m_DimValue = M3.Text("DimValue", m_ControlsPage, "0%", M3Theme.Type.BodyMedium, new Vector2(240f, -220f), new Vector2(68f, 24f),
+                M3Theme.OnSurfaceVariant, TextAlignmentOptions.Right);
         }
 
         void ReleaseTexture()

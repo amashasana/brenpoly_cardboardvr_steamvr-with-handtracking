@@ -104,5 +104,24 @@ namespace CardboardXR.Demos.FlatViewer.Tests
             Assert.AreEqual(1f, up.y, 0.001f);
             Assert.AreEqual(0f, up.z, 0.001f);
         }
+
+        [Test]
+        public void ClampDim_And_EnvironmentTint_StayInRange()
+        {
+            Assert.AreEqual(0f, FlatScreen.ClampDim(-0.4f));
+            Assert.AreEqual(1f, FlatScreen.ClampDim(1.5f));
+            Assert.AreEqual(1.0f, FlatScreen.EnvironmentTint(0f).r, 0.001f);
+            Assert.AreEqual(0.08f, FlatScreen.EnvironmentTint(1f).r, 0.001f);
+        }
+
+        [Test]
+        public void IsValidStreamUrl_AllowsHttpAndHttpsOnly()
+        {
+            Assert.IsTrue(FlatViewerDemo.IsValidStreamUrl("https://example.com/movie.mp4"));
+            Assert.IsTrue(FlatViewerDemo.IsValidStreamUrl("http://example.com/live.m3u8"));
+            Assert.IsFalse(FlatViewerDemo.IsValidStreamUrl(""));
+            Assert.IsFalse(FlatViewerDemo.IsValidStreamUrl("file:///etc/passwd"));
+            Assert.IsFalse(FlatViewerDemo.IsValidStreamUrl("not a url"));
+        }
     }
 }

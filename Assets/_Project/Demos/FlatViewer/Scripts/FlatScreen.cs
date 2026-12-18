@@ -55,6 +55,7 @@ namespace CardboardXR.Demos.FlatViewer
         readonly GameObject[] m_Eyes = new GameObject[2];
         readonly Material[] m_EyeMaterials = new Material[2];
         GameObject m_ScreenRoot;
+        AudioSource m_ScreenAudio;
         GameObject m_Frame;
         Mesh m_ScreenMesh;
         Mesh m_FrameMesh;
@@ -68,6 +69,7 @@ namespace CardboardXR.Demos.FlatViewer
         float m_Aspect = 16f / 9f;
         float m_Scale = 1.0f;
         float m_Curvature = k_DefaultCurvature;
+        float m_EnvironmentDim;
         float m_YawDeg;
         float m_PitchDeg;
         bool m_Moving;
@@ -77,6 +79,8 @@ namespace CardboardXR.Demos.FlatViewer
 
         public float Scale => m_Scale;
         public float Curvature => m_Curvature;
+        public float EnvironmentDim => m_EnvironmentDim;
+        public AudioSource ScreenAudioSource => m_ScreenAudio;
         public bool IsMoving => m_Moving;
         public FlatBackground Background => m_Background;
 
@@ -92,6 +96,16 @@ namespace CardboardXR.Demos.FlatViewer
 
             m_ScreenRoot = new GameObject("Flat Screen Root");
             m_ScreenRoot.transform.SetParent(transform, false);
+
+            // Spatial AudioSource anchored to the floating screen so sound moves naturally with it.
+            m_ScreenAudio = m_ScreenRoot.AddComponent<AudioSource>();
+            m_ScreenAudio.playOnAwake = false;
+            m_ScreenAudio.loop = false;
+            m_ScreenAudio.spatialBlend = 1.0f;
+            m_ScreenAudio.rolloffMode = AudioRolloffMode.Linear;
+            m_ScreenAudio.minDistance = 1.0f;
+            m_ScreenAudio.maxDistance = 24.0f;
+            m_ScreenAudio.dopplerLevel = 0f;
 
             // Curved dark bezel placed radially behind the video surface.
             m_Frame = new GameObject("Screen Frame");
@@ -245,6 +259,19 @@ namespace CardboardXR.Demos.FlatViewer
             return next;
         }
 
+        public void SetEnvironmentDim(float dim)
+        {
+            m_EnvironmentDim = ClampDim(dim);
+            ApplyDomeTint();
+        }
+
+        void ApplyDomeTint()
+        {
+            if (m_DomeMaterial == null || m_Background == FlatBackground.Passthrough || m_Background == FlatBackground.Void)
+                return;
+            SetMaterialColor(m_DomeMaterial, EnvironmentTint(m_EnvironmentDim));
+        }
+
         public void SetMoving(bool moving) => m_Moving = moving;
 
         public void ResetPosition(Transform head)
@@ -306,7 +333,7 @@ namespace CardboardXR.Demos.FlatViewer
                 tex = m_ProceduralFallbackTex;
             }
             SetMaterialTexture(m_DomeMaterial, tex);
-            SetMaterialColor(m_DomeMaterial, Color.white);
+            SetMaterialColor(m_DomeMaterial, EnvironmentTint(m_EnvironmentDim));
         }
 
         Texture2D GetBundledTexture(FlatBackground bg) => bg switch
@@ -394,6 +421,14 @@ namespace CardboardXR.Demos.FlatViewer
         public static float ClampAspect(float aspect) => Mathf.Clamp(aspect, 0.5f, 3.0f);
 
         public static float ClampCurvature(float curvature) => Mathf.Clamp01(curvature);
+
+        public static float ClampDim(float dim) => Mathf.Clamp01(dim);
+
+        public static Color EnvironmentTint(float dim)
+        {
+            float b = Mathf.Lerp(1.0f, 0.08f, ClampDim(dim));
+            return new Color(b, b, b, 1f);
+        }
 
         public static float NextCurvature(float current)
         {

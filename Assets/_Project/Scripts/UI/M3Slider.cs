@@ -52,6 +52,17 @@ namespace CardboardXR.UI
             m_Handle.anchoredPosition = new Vector2(-width / 2f + width * m_Value, 0f);
         }
 
+
+        public void ApplyTheme()
+        {
+            if (m_Track != null && m_Track.TryGetComponent<Image>(out var trackImg))
+                trackImg.color = M3Theme.SecondaryContainer;
+            if (m_Active != null && m_Active.TryGetComponent<Image>(out var activeImg))
+                activeImg.color = M3Theme.Primary;
+            if (m_Handle != null && m_Handle.TryGetComponent<Image>(out var handleImg))
+                handleImg.color = M3Theme.Primary;
+        }
+
         public void OnPointerClick(PointerEventData eventData)
         {
             var local = m_Track.InverseTransformPoint(eventData.pointerCurrentRaycast.worldPosition);
