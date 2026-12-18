@@ -14,7 +14,8 @@ namespace CardboardXR.Demos.FlatViewer
         Rainforest = 2,
         Sunset = 3,
         FilmHall = 4,
-        Passthrough = 5,
+        NightSky = 5,
+        Passthrough = 6,
     }
 
     /// <summary>
@@ -24,7 +25,7 @@ namespace CardboardXR.Demos.FlatViewer
     /// </summary>
     public class FlatScreen : MonoBehaviour
     {
-        public const int k_BackgroundCount = 6;
+        public const int k_BackgroundCount = 7;
         public const float k_DefaultDistance = 3.5f;
         public const float k_DefaultHeightMeters = 1.65f;
         public const float k_MinScale = 0.5f;
@@ -48,17 +49,15 @@ namespace CardboardXR.Demos.FlatViewer
         [SerializeField] Texture2D m_RainforestTex;
         [SerializeField] Texture2D m_SunsetTex;
         [SerializeField] Texture2D m_FilmHallTex;
+        [SerializeField] Texture2D m_NightSkyTex;
 
         readonly GameObject[] m_Eyes = new GameObject[2];
         readonly Material[] m_EyeMaterials = new Material[2];
         GameObject m_ScreenRoot;
         AudioSource m_ScreenAudio;
         GameObject m_Frame;
-        GameObject m_RainOverlay;
-        Material m_RainOverlayMat;
         Mesh m_ScreenMesh;
         Mesh m_FrameMesh;
-        Mesh m_RainMesh;
         MeshCollider m_ScreenCollider;
         GameObject m_Dome;
         Mesh m_DomeMesh;
@@ -131,21 +130,6 @@ namespace CardboardXR.Demos.FlatViewer
             frameRend.sharedMaterial = frameMat;
             frameRend.shadowCastingMode = ShadowCastingMode.Off;
             frameRend.receiveShadows = false;
-
-            // Curved glass raindrops overlay (active when Rainforest + Live Effects Zen mode are on).
-            var rainShader = Resources.Load<Shader>("VisionOS/Shaders/RaindropWindow") ?? Shader.Find("CardboardXR/RaindropWindow");
-            if (rainShader != null)
-            {
-                m_RainOverlay = new GameObject("Raindrop Glass Overlay");
-                m_RainOverlay.transform.SetParent(m_ScreenRoot.transform, false);
-                m_RainOverlay.AddComponent<MeshFilter>();
-                var rainRend = m_RainOverlay.AddComponent<MeshRenderer>();
-                m_RainOverlayMat = new Material(rainShader) { name = "Flat Screen Raindrops" };
-                rainRend.sharedMaterial = m_RainOverlayMat;
-                rainRend.shadowCastingMode = ShadowCastingMode.Off;
-                rainRend.receiveShadows = false;
-                m_RainOverlay.SetActive(false);
-            }
 
             for (int eye = 0; eye < 2; eye++)
             {
@@ -244,13 +228,11 @@ namespace CardboardXR.Demos.FlatViewer
             {
                 if (mat != null) Destroy(mat);
             }
-            if (m_RainOverlayMat != null) Destroy(m_RainOverlayMat);
             if (m_DomeMaterial != null) Destroy(m_DomeMaterial);
             if (m_ProceduralFallbackTex != null) Destroy(m_ProceduralFallbackTex);
             if (m_DomeMesh != null) Destroy(m_DomeMesh);
             if (m_ScreenMesh != null) Destroy(m_ScreenMesh);
             if (m_FrameMesh != null) Destroy(m_FrameMesh);
-            if (m_RainMesh != null) Destroy(m_RainMesh);
             if (m_GrabBarMat != null) Destroy(m_GrabBarMat);
             if (m_ScaleHandleMat != null) Destroy(m_ScaleHandleMat);
             if (m_Frame != null)
@@ -283,21 +265,6 @@ namespace CardboardXR.Demos.FlatViewer
                 var fwd = core.Head.forward;
                 m_YawDeg = Mathf.Atan2(fwd.x, fwd.z) * Mathf.Rad2Deg;
                 m_PitchDeg = Mathf.Clamp(Mathf.Asin(Mathf.Clamp(fwd.y, -1f, 1f)) * Mathf.Rad2Deg, -45f, 45f);
-            }
-
-            if (m_RainOverlay != null)
-            {
-                var env = GlobalEnvironment.Instance;
-                bool showDrops = m_ScreenRoot != null && m_ScreenRoot.activeSelf
-                    && env != null && env.EffectsEnabled && !env.IsVideoEnvironmentActive
-                    && env.Background == FlatBackground.Rainforest;
-                if (m_RainOverlay.activeSelf != showDrops)
-                    m_RainOverlay.SetActive(showDrops);
-                if (showDrops)
-                {
-                    m_RainOverlay.transform.localPosition = Vector3.zero;
-                    m_RainOverlay.transform.localScale = Vector3.one;
-                }
             }
             PlaceScreen(core.Head.position);
         }
@@ -488,6 +455,7 @@ namespace CardboardXR.Demos.FlatViewer
             FlatBackground.Rainforest => m_RainforestTex,
             FlatBackground.Sunset => m_SunsetTex,
             FlatBackground.FilmHall => m_FilmHallTex,
+            FlatBackground.NightSky => m_NightSkyTex,
             _ => null,
         };
 
@@ -529,12 +497,6 @@ namespace CardboardXR.Demos.FlatViewer
             {
                 m_Frame.transform.localScale = Vector3.one;
                 m_Frame.GetComponent<MeshFilter>().sharedMesh = m_FrameMesh;
-            }
-            if (m_RainOverlay != null)
-            {
-                if (m_RainMesh != null) Destroy(m_RainMesh);
-                m_RainMesh = BuildArcMesh("Curved Rain Overlay Mesh", width, height, arcAngleRad, k_ArcSegments, -0.008f);
-                m_RainOverlay.GetComponent<MeshFilter>().sharedMesh = m_RainMesh;
             }
 
             float barY = -(height * 0.5f + 0.20f);
@@ -655,7 +617,8 @@ namespace CardboardXR.Demos.FlatViewer
             FlatBackground.Ocean => "Ocean",
             FlatBackground.Rainforest => "Rainforest",
             FlatBackground.Sunset => "Sunset",
-            FlatBackground.FilmHall => "Film Hall",
+            FlatBackground.FilmHall => "Cinema Hall",
+            FlatBackground.NightSky => "Night Sky",
             FlatBackground.Passthrough => "Passthrough",
             _ => "Ocean",
         };

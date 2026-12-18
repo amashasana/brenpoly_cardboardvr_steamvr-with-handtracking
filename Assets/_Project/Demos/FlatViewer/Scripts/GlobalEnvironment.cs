@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using CardboardXR.Stereo;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Video;
@@ -46,7 +47,6 @@ namespace CardboardXR.Demos.FlatViewer
         AudioClip m_LoadedAmbience;
 
         // Per-scene lightweight particle systems (active only when EffectsEnabled == true)
-        ParticleSystem m_OceanSpray;
         ParticleSystem m_RainStreaks;
         ParticleSystem m_ForestMist;
         ParticleSystem m_SunsetMotes;
@@ -176,12 +176,6 @@ namespace CardboardXR.Demos.FlatViewer
             m_ParticleMatSoft = new Material(particleShader) { color = new Color(1f, 1f, 1f, 0.30f) };
             m_ParticleMatRain = new Material(particleShader) { color = new Color(0.84f, 0.92f, 1f, 0.38f) };
 
-            m_OceanSpray = CreateParticleLayer(
-                "Ocean Spray", maxParticles: 90, lifetime: 3.5f, speed: 0.45f, size: 0.055f,
-                color: new Color(0.88f, 0.96f, 1.0f, 0.24f),
-                boxPos: new Vector3(0f, -0.4f, 3.2f), boxSize: new Vector3(11f, 1.8f, 8f),
-                rot: Vector3.zero, mat: m_ParticleMatSoft, stretch: false);
-
             m_RainStreaks = CreateParticleLayer(
                 "Rainforest Rain", maxParticles: 260, lifetime: 0.95f, speed: 10.5f, size: 0.022f,
                 color: new Color(0.82f, 0.92f, 1.0f, 0.38f),
@@ -250,7 +244,6 @@ namespace CardboardXR.Demos.FlatViewer
         void UpdateSceneParticles()
         {
             bool active = m_EffectsEnabled && !m_VideoActive && m_Immersion > 0.15f;
-            SetParticleActive(m_OceanSpray, active && m_Background == FlatBackground.Ocean, 22f);
             SetParticleActive(m_RainStreaks, active && m_Background == FlatBackground.Rainforest, 145f);
             SetParticleActive(m_ForestMist, active && m_Background == FlatBackground.Rainforest, 6f);
             SetParticleActive(m_SunsetMotes, active && m_Background == FlatBackground.Sunset, 12f);
@@ -307,6 +300,7 @@ namespace CardboardXR.Demos.FlatViewer
         {
             if (m_EffectsEnabled)
                 RestoreCoreState();
+            VirtualEnvironment.SetAllHidden(CoreServices.Instance != null && CoreServices.Instance.Passthrough != null && CoreServices.Instance.Passthrough.IsOn);
             if (m_VideoPlayer != null)
             {
                 m_VideoPlayer.prepareCompleted -= OnVideoPrepared;
@@ -389,6 +383,9 @@ namespace CardboardXR.Demos.FlatViewer
             m_Immersion = 1.0f;
             if (m_Background == FlatBackground.Passthrough)
                 ApplyBackground(FlatBackground.Ocean, syncPassthrough: false);
+            else if (m_Dome != null)
+                m_Dome.SetActive(true);
+            VirtualEnvironment.SetAllHidden(true);
         }
 
         void RestoreCoreState()
@@ -464,6 +461,10 @@ namespace CardboardXR.Demos.FlatViewer
             {
                 bool showDome = bg != FlatBackground.Passthrough && m_Immersion > 0.02f;
                 m_Dome.SetActive(showDome);
+                if (showDome)
+                    VirtualEnvironment.SetAllHidden(true);
+                else if (bg == FlatBackground.Passthrough && (CoreServices.Instance == null || CoreServices.Instance.Passthrough == null || !CoreServices.Instance.Passthrough.IsOn))
+                    VirtualEnvironment.SetAllHidden(false);
                 if (bg == FlatBackground.Void)
                 {
                     SetDomeTexture(null);
@@ -525,7 +526,10 @@ namespace CardboardXR.Demos.FlatViewer
             m_VideoStatus = "Loading...";
 
             if (m_Dome != null)
+            {
                 m_Dome.SetActive(m_Immersion > 0.02f);
+                if (m_Immersion > 0.02f) VirtualEnvironment.SetAllHidden(true);
+            }
             if (!m_EffectsEnabled && CoreServices.Instance != null && CoreServices.Instance.Passthrough != null && m_Immersion >= 0.05f)
                 CoreServices.Instance.Passthrough.Choose(false);
 
@@ -682,8 +686,11 @@ namespace CardboardXR.Demos.FlatViewer
                 RestoreCoreState();
                 ApplyShaderState();
             }
+            bool immShowDome = (m_VideoActive || m_Background != FlatBackground.Passthrough) && m_Immersion > 0.02f;
             if (m_Dome != null)
-                m_Dome.SetActive((m_VideoActive || m_Background != FlatBackground.Passthrough) && m_Immersion > 0.02f);
+                m_Dome.SetActive(immShowDome);
+            if (immShowDome)
+                VirtualEnvironment.SetAllHidden(true);
             if (!m_EffectsEnabled && CoreServices.Instance != null && CoreServices.Instance.Passthrough != null
                 && (m_VideoActive || m_Background != FlatBackground.Passthrough))
                 CoreServices.Instance.Passthrough.Choose(m_Immersion < 0.98f);
@@ -786,6 +793,7 @@ namespace CardboardXR.Demos.FlatViewer
             FlatBackground.Rainforest => 2f,
             FlatBackground.Sunset => 3f,
             FlatBackground.FilmHall => 4f,
+            FlatBackground.NightSky => 5f,
             _ => 0f,
         };
 
@@ -795,6 +803,7 @@ namespace CardboardXR.Demos.FlatViewer
             FlatBackground.Rainforest => "VisionOS/Environments/env_rainforest",
             FlatBackground.Sunset => "VisionOS/Environments/env_sunset",
             FlatBackground.FilmHall => "VisionOS/Environments/env_filmhall",
+            FlatBackground.NightSky => "VisionOS/Environments/env_nightsky",
             _ => null,
         };
 
@@ -804,6 +813,7 @@ namespace CardboardXR.Demos.FlatViewer
             FlatBackground.Rainforest => "VisionOS/Audio/amb_rain",
             FlatBackground.Sunset => "VisionOS/Audio/amb_wind",
             FlatBackground.FilmHall => "VisionOS/Audio/amb_fireplace",
+            FlatBackground.NightSky => "VisionOS/Audio/amb_night",
             _ => null,
         };
 
@@ -812,16 +822,18 @@ namespace CardboardXR.Demos.FlatViewer
             FlatBackground.Ocean => "Ocean Waves",
             FlatBackground.Rainforest => "Rain + Mist",
             FlatBackground.Sunset => "Warm Breeze",
-            FlatBackground.FilmHall => "Cozy Hall",
+            FlatBackground.FilmHall => "Cinema Hall",
+            FlatBackground.NightSky => "Night Breeze",
             _ => "Silent",
         };
 
         public static string EffectsLabel(FlatBackground bg) => bg switch
         {
-            FlatBackground.Ocean => "Ripples, clouds & sea spray",
-            FlatBackground.Rainforest => "Rain, mist & window drops",
-            FlatBackground.Sunset => "Glowing clouds & golden motes",
-            FlatBackground.FilmHall => "Projector beam & dust motes",
+            FlatBackground.Ocean => "Clouds & coastal scattering",
+            FlatBackground.Rainforest => "Volumetric fog, rain & shafts",
+            FlatBackground.Sunset => "Mie glow, refraction & motes",
+            FlatBackground.FilmHall => "Projector cone & dust motes",
+            FlatBackground.NightSky => "Star twinkle, airglow & mist",
             _ => "No active weather effects",
         };
 

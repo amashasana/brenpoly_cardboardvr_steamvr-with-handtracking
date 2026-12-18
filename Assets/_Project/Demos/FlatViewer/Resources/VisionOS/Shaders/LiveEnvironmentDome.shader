@@ -4,8 +4,9 @@ Shader "CardboardXR/LiveEnvironmentDome"
     {
         _BaseMap ("Panorama", 2D) = "white" {}
         _BaseColor ("Tint & Alpha", Color) = (1, 1, 1, 1)
-        _SceneMode ("Scene Mode (0=None,1=Ocean,2=Rainforest,3=Sunset,4=FilmHall)", Float) = 0
+        _SceneMode ("Scene Mode (0=None,1=Ocean,2=Rainforest,3=Sunset,4=CinemaHall,5=NightSky)", Float) = 0
         _EffectIntensity ("Effect Intensity", Range(0, 1)) = 0
+        _ScatDir ("Scattering Light Direction", Vector) = (0.0, 0.22, 0.97, 0)
     }
     SubShader
     {
@@ -28,6 +29,7 @@ Shader "CardboardXR/LiveEnvironmentDome"
             fixed4 _BaseColor;
             float _SceneMode;
             float _EffectIntensity;
+            float4 _ScatDir;
 
             struct appdata
             {
@@ -39,12 +41,13 @@ Shader "CardboardXR/LiveEnvironmentDome"
             {
                 float4 pos : SV_POSITION;
                 float2 uv : TEXCOORD0;
+                float3 viewDir : TEXCOORD1;
             };
 
             float hash21(float2 p)
             {
-                p = frac(p * float2(123.34, 456.21));
-                p += dot(p, p + 45.32);
+                p = frac(p * float2(127.1, 311.7));
+                p += dot(p, p + 34.17);
                 return frac(p.x * p.y);
             }
 
@@ -70,12 +73,20 @@ Shader "CardboardXR/LiveEnvironmentDome"
                 return v;
             }
 
-            // Periodic horizontal coordinates around u=[0,1] so clouds & mist never show a seam.
-            float fbmWrap(float u, float v, float scaleX, float scaleY, float drift)
+            // Periodic 360-degree wrap along equirectangular u so there is zero vertical seam.
+            float fbmWrap(float u, float v, float freqCircle, float freqV, float drift)
             {
-                float angle = u * 6.2831853 + drift;
-                float2 p = float2(cos(angle) * scaleX + 17.3, sin(angle) * scaleX + v * scaleY);
-                return fbm(p);
+                float ang = u * 6.2831853 + drift;
+                return fbm(float2(cos(ang) * freqCircle + 3.1, sin(ang) * freqCircle + 1.7 + v * freqV));
+            }
+
+            // Metal-safe Henyey-Greenstein style Mie forward scattering approximation (no pow).
+            float mieScatter(float cosTheta, float g)
+            {
+                float g2 = g * g;
+                float denom = max(0.08, 1.0 + g2 - 2.0 * g * cosTheta);
+                float inv = 1.0 / denom;
+                return (1.0 - g2) * inv * sqrt(inv) * 0.14;
             }
 
             v2f vert(appdata v)
@@ -83,24 +94,28 @@ Shader "CardboardXR/LiveEnvironmentDome"
                 v2f o;
                 o.pos = UnityObjectToClipPos(v.vertex);
                 o.uv = TRANSFORM_TEX(v.uv, _BaseMap);
+                float3 wp = mul(unity_ObjectToWorld, v.vertex).xyz;
+                o.viewDir = normalize(wp - _WorldSpaceCameraPos);
                 return o;
             }
 
             fixed4 frag(v2f i) : SV_Target
             {
-                float t = _Time.y;
                 float2 uv = i.uv;
+                float t = _Time.y;
                 float fx = saturate(_EffectIntensity);
+                float3 dir = normalize(i.viewDir);
+                float3 lightDir = normalize(_ScatDir.xyz + float3(0.0, 0.001, 0.0));
+                float cosTheta = clamp(dot(dir, lightDir), -1.0, 1.0);
 
-                // Periodic water-ripple UV distortion on the lower hemisphere in Ocean mode.
-                if (_SceneMode > 0.5 && _SceneMode < 1.5 && fx > 0.01 && uv.y < 0.49)
+                // Subtle atmospheric horizon refraction ONLY for Sunset heat haze (Ocean stays crisp).
+                if (_SceneMode > 2.5 && _SceneMode < 3.5 && fx > 0.01)
                 {
-                    float waterMask = saturate((0.49 - uv.y) * 5.0);
-                    float ang = uv.x * 6.2831853;
-                    float wave1 = sin(ang * 12.0 + t * 1.9 + uv.y * 42.0);
-                    float wave2 = sin(ang * 19.0 - t * 1.4 + uv.y * 66.0);
-                    uv.x = frac(uv.x + (wave1 + wave2) * 0.0014 * waterMask * fx);
-                    uv.y = clamp(uv.y + cos(ang * 10.0 + t * 1.6) * 0.0008 * waterMask * fx, 0.0, 1.0);
+                    float dhR = (uv.y - 0.50) * 14.0;
+                    float refBand = exp(-(dhR * dhR));
+                    float shim = sin(uv.x * 90.0 + t * 2.2) * cos(uv.y * 120.0 - t * 1.4);
+                    uv.x = frac(uv.x + shim * 0.00045 * refBand * fx);
+                    uv.y = clamp(uv.y + shim * 0.00035 * refBand * fx, 0.0, 1.0);
                 }
 
                 fixed4 col = tex2D(_BaseMap, uv);
@@ -108,57 +123,89 @@ Shader "CardboardXR/LiveEnvironmentDome"
 
                 if (fx > 0.01)
                 {
+                    float elev = dir.y;
+                    float rayleighHorizon = exp(-(elev * 3.8) * (elev * 3.8));
+
                     if (_SceneMode > 0.5 && _SceneMode < 1.5)
                     {
-                        // Ocean: seamless drifting clouds above horizon + shimmering water sparkles below.
+                        // Ocean (clean — NO wave ripple distortion): gentle high clouds + coastal Rayleigh/Mie glow.
                         if (uv.y > 0.48)
                         {
-                            float skyMask = saturate((uv.y - 0.48) * 3.0) * saturate((0.96 - uv.y) * 4.0);
-                            float c = fbmWrap(uv.x, uv.y, 1.8, 6.0, t * 0.05);
-                            float cloudAlpha = smoothstep(0.50, 0.80, c) * skyMask * 0.24 * fx;
-                            rgb = lerp(rgb, float3(0.95, 0.97, 1.0), cloudAlpha);
+                            float skyMask = saturate((uv.y - 0.48) * 3.2) * saturate((0.97 - uv.y) * 4.0);
+                            float c1 = fbmWrap(uv.x, uv.y, 1.7, 5.5, t * 0.04);
+                            float c2 = fbmWrap(uv.x, uv.y, 3.0, 9.0, t * 0.025 + 1.2);
+                            float cloudAlpha = smoothstep(0.50, 0.82, 0.65 * c1 + 0.35 * c2) * skyMask * 0.22 * fx;
+                            rgb = lerp(rgb, float3(0.96, 0.98, 1.0), cloudAlpha);
                         }
-                        else
-                        {
-                            float wMask = saturate((0.48 - uv.y) * 4.5);
-                            float ang = uv.x * 6.2831853;
-                            float sp = vnoise(float2(cos(ang) * 14.0 + t * 0.55, sin(ang) * 14.0 + uv.y * 48.0 - t * 0.25));
-                            float sparkle = smoothstep(0.76, 0.96, sp) * wMask * 0.26 * fx;
-                            rgb += float3(0.85, 0.96, 1.0) * sparkle;
-                        }
+                        float mie = mieScatter(cosTheta, 0.58) * saturate(0.35 + elev * 1.4) * fx;
+                        rgb += float3(1.0, 0.92, 0.78) * min(mie, 0.22);
+                        rgb = lerp(rgb, float3(0.76, 0.86, 0.94), rayleighHorizon * 0.14 * fx);
                     }
                     else if (_SceneMode > 1.5 && _SceneMode < 2.5)
                     {
-                        // Rainforest: seamless drifting cool canopy mist bands (Metal-safe d*d, no pow).
-                        float dm = (uv.y - 0.47) * 5.2;
-                        float mistBand = exp(-(dm * dm));
-                        float m1 = fbmWrap(uv.x, uv.y, 1.4, 4.0, t * 0.06);
-                        float m2 = fbmWrap(uv.x, uv.y, 2.2, 5.0, -t * 0.04);
-                        float mist = smoothstep(0.32, 0.78, 0.6 * m1 + 0.4 * m2) * mistBand * 0.34 * fx;
-                        rgb = lerp(rgb, float3(0.68, 0.78, 0.74), mist);
+                        // Rainforest: volumetric 2-layer parallax canopy fog + Mie scatter + soft crepuscular shafts.
+                        float dmLow = (uv.y - 0.44) * 5.8;
+                        float dmMid = (uv.y - 0.53) * 4.2;
+                        float fogLowBand = exp(-(dmLow * dmLow));
+                        float fogMidBand = exp(-(dmMid * dmMid));
+
+                        float fNear = fbmWrap(uv.x, uv.y, 1.3, 3.8, t * 0.055);
+                        float fFar = fbmWrap(uv.x, uv.y, 2.4, 6.2, -t * 0.032 + 0.9);
+                        float volDensity = saturate(
+                            smoothstep(0.28, 0.78, fNear) * fogLowBand * 0.42
+                            + smoothstep(0.35, 0.82, fFar) * fogMidBand * 0.28
+                        ) * fx;
+
+                        // Soft diagonal light shafts filtering through upper canopy.
+                        float ang = uv.x * 6.2831853;
+                        float shaftNoise = sin(ang * 7.0 + uv.y * 10.0 - t * 0.12) * 0.5 + 0.5;
+                        float shaftMask = saturate((uv.y - 0.45) * 3.0) * saturate((0.92 - uv.y) * 2.5);
+                        float shafts = shaftNoise * shaftNoise * shaftMask * 0.11 * fx;
+
+                        float mie = mieScatter(cosTheta, 0.50) * volDensity;
+                        float3 fogCol = lerp(float3(0.60, 0.72, 0.69), float3(0.82, 0.92, 0.84), saturate(mie * 2.2));
+                        rgb = lerp(rgb, fogCol, volDensity * 0.78);
+                        rgb += float3(0.82, 0.94, 0.78) * (shafts + min(mie, 0.16));
                     }
                     else if (_SceneMode > 2.5 && _SceneMode < 3.5)
                     {
-                        // Sunset: warm glowing high clouds + gentle golden horizon pulse (Metal-safe d*d).
-                        float dh = (uv.y - 0.50) * 6.0;
-                        float horizon = exp(-(dh * dh));
-                        float pulse = 0.85 + 0.15 * sin(t * 0.45);
-                        rgb += float3(1.0, 0.48, 0.16) * horizon * 0.14 * pulse * fx;
-                        if (uv.y > 0.49)
+                        // Sunset: Rayleigh/Mie atmospheric scattering + warm glowing drifting clouds.
+                        float pulse = 0.88 + 0.12 * sin(t * 0.42);
+                        float mie = mieScatter(cosTheta, 0.66) * saturate(0.55 - abs(elev) * 0.8) * fx;
+                        rgb += float3(1.0, 0.52, 0.20) * (rayleighHorizon * 0.18 * pulse * fx + min(mie, 0.30));
+                        if (uv.y > 0.48)
                         {
-                            float sMask = saturate((uv.y - 0.49) * 3.0);
-                            float sc = fbmWrap(uv.x, uv.y, 1.5, 5.0, t * 0.035);
-                            float cGlow = smoothstep(0.48, 0.80, sc) * sMask * 0.20 * fx;
-                            rgb = lerp(rgb, float3(1.0, 0.68, 0.42), cGlow);
+                            float sMask = saturate((uv.y - 0.48) * 3.2);
+                            float sc = fbmWrap(uv.x, uv.y, 1.5, 4.8, t * 0.032);
+                            float cGlow = smoothstep(0.46, 0.80, sc) * sMask * 0.24 * fx;
+                            rgb = lerp(rgb, float3(1.0, 0.68, 0.40), cGlow);
                         }
                     }
                     else if (_SceneMode > 3.5 && _SceneMode < 4.5)
                     {
-                        // Film Hall: subtle warm theater projector breathing glow (Metal-safe d*d).
-                        float db = (uv.x - 0.5) * 4.2;
-                        float beam = exp(-(db * db)) * saturate(1.0 - abs(uv.y - 0.55) * 2.4);
-                        float flicker = 0.90 + 0.10 * sin(t * 2.1) * sin(t * 0.7);
-                        rgb += float3(1.0, 0.86, 0.66) * beam * 0.07 * flicker * fx;
+                        // Cinema Hall: subtle warm volumetric projector light cone with gentle scatter.
+                        float dx = (uv.x - 0.5) * 4.6;
+                        float dy = (uv.y - 0.54) * 3.0;
+                        float cone = exp(-(dx * dx)) * exp(-(dy * dy));
+                        float dustMod = 0.85 + 0.15 * fbmWrap(uv.x, uv.y, 2.0, 8.0, t * 0.14);
+                        float flicker = 0.93 + 0.07 * sin(t * 2.3) * sin(t * 0.8);
+                        rgb += float3(1.0, 0.87, 0.68) * cone * dustMod * 0.11 * flicker * fx;
+                    }
+                    else if (_SceneMode > 4.5 && _SceneMode < 5.5)
+                    {
+                        // Night Sky: crisp subtle star twinkle + cool indigo airglow scattering + ultra-thin horizon mist.
+                        float lum = dot(rgb, float3(0.299, 0.587, 0.114));
+                        float starMask = smoothstep(0.42, 0.88, lum) * saturate((uv.y - 0.48) * 4.0);
+                        float tw = vnoise(float2(floor(uv.x * 240.0) * 0.13 + t * 1.4, floor(uv.y * 120.0) * 0.17 - t * 1.1));
+                        rgb += rgb * starMask * (tw - 0.35) * 0.55 * fx;
+
+                        float mie = mieScatter(cosTheta, 0.55) * saturate(0.35 + elev) * fx;
+                        rgb += float3(0.46, 0.60, 0.92) * min(mie, 0.14);
+
+                        float dn = (uv.y - 0.46) * 6.5;
+                        float nMistBand = exp(-(dn * dn));
+                        float nMist = smoothstep(0.38, 0.82, fbmWrap(uv.x, uv.y, 1.8, 5.0, t * 0.025)) * nMistBand * 0.18 * fx;
+                        rgb = lerp(rgb, float3(0.18, 0.24, 0.36), nMist);
                     }
                 }
 

@@ -360,10 +360,11 @@ namespace CardboardXR.Demos.FlatViewer
             m_VideoStatusText = M3.Text("VideoStatus", m_ScenesPanel, "Add looping .mp4 scenes from Files or URL", M3Theme.Type.BodyMedium, new Vector2(0f, -102f), new Vector2(512f, 24f), M3Theme.OnSurfaceVariant);
 
             // 4 Hero Scene quick buttons
-            M3.Button("QuickOcean", m_ScenesPanel, "Ocean", M3Button.Variant.Text, new Vector2(-192f, -158f), () => m_Env.ApplyBackground(FlatBackground.Ocean), width: 112f);
-            M3.Button("QuickForest", m_ScenesPanel, "Forest", M3Button.Variant.Text, new Vector2(-64f, -158f), () => m_Env.ApplyBackground(FlatBackground.Rainforest), width: 112f);
-            M3.Button("QuickSunset", m_ScenesPanel, "Sunset", M3Button.Variant.Text, new Vector2(64f, -158f), () => m_Env.ApplyBackground(FlatBackground.Sunset), width: 112f);
-            M3.Button("QuickHall", m_ScenesPanel, "Hall", M3Button.Variant.Text, new Vector2(192f, -158f), () => m_Env.ApplyBackground(FlatBackground.FilmHall), width: 112f);
+            M3.Button("QuickOcean", m_ScenesPanel, "Ocean", M3Button.Variant.Text, new Vector2(-208f, -158f), () => m_Env.ApplyBackground(FlatBackground.Ocean), width: 96f);
+            M3.Button("QuickForest", m_ScenesPanel, "Forest", M3Button.Variant.Text, new Vector2(-104f, -158f), () => m_Env.ApplyBackground(FlatBackground.Rainforest), width: 96f);
+            M3.Button("QuickSunset", m_ScenesPanel, "Sunset", M3Button.Variant.Text, new Vector2(0f, -158f), () => m_Env.ApplyBackground(FlatBackground.Sunset), width: 96f);
+            M3.Button("QuickHall", m_ScenesPanel, "Cinema", M3Button.Variant.Text, new Vector2(104f, -158f), () => m_Env.ApplyBackground(FlatBackground.FilmHall), width: 96f);
+            M3.Button("QuickNight", m_ScenesPanel, "Night", M3Button.Variant.Text, new Vector2(208f, -158f), () => m_Env.ApplyBackground(FlatBackground.NightSky), width: 96f);
 
             // Live Effects (Zen 3DoF) toggle: pauses AR camera, LiDAR & hand AI for cool 60fps shaders + particles.
             m_SceneFxBtn = M3.Button("LiveFxToggle", m_ScenesPanel, "Effects Off", M3Button.Variant.Tonal, new Vector2(-168f, -224f), () => m_Env.SetEffectsEnabled(!m_Env.EffectsEnabled), "bolt", 172f);

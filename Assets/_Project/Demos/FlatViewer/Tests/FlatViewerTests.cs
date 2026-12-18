@@ -59,7 +59,7 @@ namespace CardboardXR.Demos.FlatViewer.Tests
         }
 
         [Test]
-        public void NextBackground_CyclesAllNine()
+        public void NextBackground_CyclesAllSeven()
         {
             var bg = FlatBackground.Void;
             for (int i = 0; i < FlatScreen.k_BackgroundCount; i++)
@@ -69,13 +69,14 @@ namespace CardboardXR.Demos.FlatViewer.Tests
         }
 
         [Test]
-        public void BackgroundLabel_ReturnsAllNineNames()
+        public void BackgroundLabel_ReturnsAllSevenNames()
         {
             Assert.AreEqual("Void", FlatScreen.BackgroundLabel(FlatBackground.Void));
             Assert.AreEqual("Ocean", FlatScreen.BackgroundLabel(FlatBackground.Ocean));
             Assert.AreEqual("Rainforest", FlatScreen.BackgroundLabel(FlatBackground.Rainforest));
             Assert.AreEqual("Sunset", FlatScreen.BackgroundLabel(FlatBackground.Sunset));
-            Assert.AreEqual("Film Hall", FlatScreen.BackgroundLabel(FlatBackground.FilmHall));
+            Assert.AreEqual("Cinema Hall", FlatScreen.BackgroundLabel(FlatBackground.FilmHall));
+            Assert.AreEqual("Night Sky", FlatScreen.BackgroundLabel(FlatBackground.NightSky));
             Assert.AreEqual("Passthrough", FlatScreen.BackgroundLabel(FlatBackground.Passthrough));
         }
 
@@ -122,7 +123,7 @@ namespace CardboardXR.Demos.FlatViewer.Tests
         }
 
         [Test]
-        public void ClampBackgroundIndex_FallsBackToCinema()
+        public void ClampBackgroundIndex_FallsBackToOcean()
         {
             Assert.AreEqual(FlatBackground.Void, FlatScreen.ClampBackgroundIndex(0));
             Assert.AreEqual(FlatBackground.Passthrough, FlatScreen.ClampBackgroundIndex(FlatScreen.k_BackgroundCount - 1));
@@ -174,16 +175,19 @@ namespace CardboardXR.Demos.FlatViewer.Tests
             Assert.AreEqual("VisionOS/Environments/env_rainforest", GlobalEnvironment.ResourcePathFor(FlatBackground.Rainforest));
             Assert.AreEqual("VisionOS/Environments/env_sunset", GlobalEnvironment.ResourcePathFor(FlatBackground.Sunset));
             Assert.AreEqual("VisionOS/Environments/env_filmhall", GlobalEnvironment.ResourcePathFor(FlatBackground.FilmHall));
+            Assert.AreEqual("VisionOS/Environments/env_nightsky", GlobalEnvironment.ResourcePathFor(FlatBackground.NightSky));
             Assert.IsNull(GlobalEnvironment.ResourcePathFor(FlatBackground.Void));
             Assert.IsNull(GlobalEnvironment.ResourcePathFor(FlatBackground.Passthrough));
             Assert.AreEqual("VisionOS/Audio/amb_sea", GlobalEnvironment.AmbienceResourceFor(FlatBackground.Ocean));
             Assert.AreEqual("VisionOS/Audio/amb_rain", GlobalEnvironment.AmbienceResourceFor(FlatBackground.Rainforest));
             Assert.AreEqual("VisionOS/Audio/amb_wind", GlobalEnvironment.AmbienceResourceFor(FlatBackground.Sunset));
             Assert.AreEqual("VisionOS/Audio/amb_fireplace", GlobalEnvironment.AmbienceResourceFor(FlatBackground.FilmHall));
+            Assert.AreEqual("VisionOS/Audio/amb_night", GlobalEnvironment.AmbienceResourceFor(FlatBackground.NightSky));
             Assert.AreEqual(1f, GlobalEnvironment.SceneModeFor(FlatBackground.Ocean));
             Assert.AreEqual(2f, GlobalEnvironment.SceneModeFor(FlatBackground.Rainforest));
             Assert.AreEqual(3f, GlobalEnvironment.SceneModeFor(FlatBackground.Sunset));
             Assert.AreEqual(4f, GlobalEnvironment.SceneModeFor(FlatBackground.FilmHall));
+            Assert.AreEqual(5f, GlobalEnvironment.SceneModeFor(FlatBackground.NightSky));
         }
 
         [Test]

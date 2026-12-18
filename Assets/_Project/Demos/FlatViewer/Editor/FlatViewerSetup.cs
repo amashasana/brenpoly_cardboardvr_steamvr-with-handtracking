@@ -35,6 +35,7 @@ namespace ProjectBootstrap
             WireTexture(serializedScreen, "m_RainforestTex", "env_rainforest.jpg");
             WireTexture(serializedScreen, "m_SunsetTex", "env_sunset.jpg");
             WireTexture(serializedScreen, "m_FilmHallTex", "env_filmhall.jpg");
+            WireTexture(serializedScreen, "m_NightSkyTex", "env_nightsky.jpg");
             serializedScreen.ApplyModifiedPropertiesWithoutUndo();
 
             var demo = new GameObject("FlatViewer Demo").AddComponent<FlatViewerDemo>();
