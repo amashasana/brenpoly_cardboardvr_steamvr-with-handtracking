@@ -8,10 +8,11 @@ using UnityEngine.Video;
 namespace CardboardXR.Demos.FlatViewer
 {
     /// <summary>
-    /// Persistent global environment dome supporting both 4K Poly Haven panoramas and user-supplied
-    /// looping MP4 video environments, with ambient audio loops (rain, ocean waves, wind, fireplace,
-    /// night crickets), Immersion dial (Passthrough to Full World fade), Dimming, and Brightness.
-    /// Particle rain/ocean visual overlays are intentionally omitted per user preference.
+    /// Persistent global environment dome for the 4 hero scenes (Ocean, Rainforest, Sunset, Film Hall)
+    /// plus Void, Passthrough, and optional custom looping MP4 video environments.
+    /// When Live Effects (Zen 3DoF Mode) is enabled, AR camera feed, LiDAR/plane scanning, 6DoF,
+    /// and MediaPipe hand tracking are cleanly paused and restored on exit — freeing A14 GPU headroom
+    /// for custom animated sky/water/mist shaders, per-scene particles, and window raindrops.
     /// </summary>
     public class GlobalEnvironment : MonoBehaviour
     {
@@ -21,14 +22,17 @@ namespace CardboardXR.Demos.FlatViewer
         public const string k_PrefBrightness = "FlatViewer.GlobalBrightness";
         public const string k_PrefAmbience = "FlatViewer.GlobalAmbience";
         public const string k_PrefAmbienceVol = "FlatViewer.GlobalAmbienceVol";
+        public const string k_PrefEffects = "FlatViewer.GlobalEffects";
         public const string k_PrefVideoPath = "FlatViewer.GlobalVideoPath";
         public const float k_DomeRadius = 22f;
-        public const float k_SkyDriftDegPerSec = 0.28f;
-        public const float k_DefaultAmbienceVolume = 0.42f;
+        public const float k_SkyDriftDegPerSec = 0.18f;
+        public const float k_DefaultAmbienceVolume = 0.45f;
         public const string k_CustomEnvFolder = "Environments";
 
         static readonly int k_BaseMapId = Shader.PropertyToID("_BaseMap");
         static readonly int k_BaseColorId = Shader.PropertyToID("_BaseColor");
+        static readonly int k_SceneModeId = Shader.PropertyToID("_SceneMode");
+        static readonly int k_EffectIntensityId = Shader.PropertyToID("_EffectIntensity");
         static readonly int k_CullId = Shader.PropertyToID("_Cull");
         static readonly string[] k_VideoExtensions = { ".mp4", ".mov", ".m4v" };
 
@@ -41,6 +45,22 @@ namespace CardboardXR.Demos.FlatViewer
         AudioSource m_AmbienceSource;
         AudioClip m_LoadedAmbience;
 
+        // Per-scene lightweight particle systems (active only when EffectsEnabled == true)
+        ParticleSystem m_OceanSpray;
+        ParticleSystem m_RainStreaks;
+        ParticleSystem m_ForestMist;
+        ParticleSystem m_SunsetMotes;
+        ParticleSystem m_HallDust;
+        Material m_ParticleMatSoft;
+        Material m_ParticleMatRain;
+
+        // Saved Core state so disabling Live Effects cleanly restores 6DoF / Passthrough / Hands / AR.
+        bool m_HasSavedCore;
+        bool m_PendingZenApply;
+        CoreState m_SavedCoreState;
+        bool m_SavedPinchEnabled;
+        bool m_SavedDisableScanning;
+
         VideoPlayer m_VideoPlayer;
         RenderTexture m_VideoRT;
         string m_VideoPathOrUrl;
@@ -49,12 +69,13 @@ namespace CardboardXR.Demos.FlatViewer
         bool m_VideoPausedForMedia;
         string m_VideoStatus = "";
 
-        FlatBackground m_Background = FlatBackground.Cinema;
+        FlatBackground m_Background = FlatBackground.Ocean;
         float m_Dim;
         float m_Immersion = 1.0f;
         float m_Brightness = 1.0f;
         bool m_AmbienceEnabled = true;
         float m_AmbienceVolume = k_DefaultAmbienceVolume;
+        bool m_EffectsEnabled;
         float m_DomeYaw;
         bool m_PrefsLoaded;
 
@@ -65,6 +86,7 @@ namespace CardboardXR.Demos.FlatViewer
         public float Brightness => m_Brightness;
         public bool AmbienceEnabled => m_AmbienceEnabled;
         public float AmbienceVolume => m_AmbienceVolume;
+        public bool EffectsEnabled => m_EffectsEnabled;
         public bool IsVideoEnvironmentActive => m_VideoActive;
         public string VideoEnvironmentLabel => m_VideoLabel;
         public string VideoStatus => m_VideoStatus;
@@ -97,14 +119,17 @@ namespace CardboardXR.Demos.FlatViewer
             s_Instance = this;
             DontDestroyOnLoad(gameObject);
 
-            var unlit = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Texture");
-            if (unlit != null)
+            var liveShader = Resources.Load<Shader>("VisionOS/Shaders/LiveEnvironmentDome")
+                             ?? Shader.Find("CardboardXR/LiveEnvironmentDome")
+                             ?? Shader.Find("Universal Render Pipeline/Unlit")
+                             ?? Shader.Find("Unlit/Texture");
+            if (liveShader != null)
             {
                 m_DomeMesh = BuildInwardSphere(k_DomeRadius, 28, 56);
                 m_Dome = new GameObject("Global Environment Dome");
                 m_Dome.transform.SetParent(transform, false);
                 m_Dome.AddComponent<MeshFilter>().sharedMesh = m_DomeMesh;
-                m_DomeMaterial = new Material(unlit) { name = "Global Environment Dome Mat" };
+                m_DomeMaterial = new Material(liveShader) { name = "Global Environment Dome Mat" };
                 if (m_DomeMaterial.HasProperty(k_CullId))
                     m_DomeMaterial.SetInt(k_CullId, (int)CullMode.Off);
                 var rend = m_Dome.AddComponent<MeshRenderer>();
@@ -125,14 +150,128 @@ namespace CardboardXR.Demos.FlatViewer
             m_AmbienceSource.bypassListenerEffects = true;
             m_AmbienceSource.bypassReverbZones = true;
 
+            BuildParticles();
             EnsureVideoPlayer();
             EnsureCustomFolder();
             LoadPrefs();
+
+            if (m_EffectsEnabled)
+                EnterZen3DofMode();
 
             if (!string.IsNullOrEmpty(m_VideoPathOrUrl) && (IsHttpUrl(m_VideoPathOrUrl) || File.Exists(m_VideoPathOrUrl)))
                 LoadVideoEnvironment(m_VideoPathOrUrl, null, persist: false);
             else
                 ApplyBackground(m_Background, syncPassthrough: false);
+        }
+
+        void BuildParticles()
+        {
+            var particleShader = Resources.Load<Shader>("VisionOS/Shaders/SoftParticle")
+                                 ?? Shader.Find("CardboardXR/SoftParticle")
+                                 ?? Shader.Find("Sprites/Default")
+                                 ?? Shader.Find("Universal Render Pipeline/Unlit");
+            if (particleShader == null)
+                return;
+
+            m_ParticleMatSoft = new Material(particleShader) { color = new Color(1f, 1f, 1f, 0.30f) };
+            m_ParticleMatRain = new Material(particleShader) { color = new Color(0.84f, 0.92f, 1f, 0.38f) };
+
+            m_OceanSpray = CreateParticleLayer(
+                "Ocean Spray", maxParticles: 90, lifetime: 3.5f, speed: 0.45f, size: 0.055f,
+                color: new Color(0.88f, 0.96f, 1.0f, 0.24f),
+                boxPos: new Vector3(0f, -0.4f, 3.2f), boxSize: new Vector3(11f, 1.8f, 8f),
+                rot: Vector3.zero, mat: m_ParticleMatSoft, stretch: false);
+
+            m_RainStreaks = CreateParticleLayer(
+                "Rainforest Rain", maxParticles: 260, lifetime: 0.95f, speed: 10.5f, size: 0.022f,
+                color: new Color(0.82f, 0.92f, 1.0f, 0.38f),
+                boxPos: new Vector3(0f, 5.5f, 1.5f), boxSize: new Vector3(12f, 0.5f, 12f),
+                rot: new Vector3(90f, 0f, 8f), mat: m_ParticleMatRain, stretch: true);
+
+            m_ForestMist = CreateParticleLayer(
+                "Rainforest Mist", maxParticles: 36, lifetime: 5.5f, speed: 0.22f, size: 0.65f,
+                color: new Color(0.76f, 0.88f, 0.82f, 0.09f),
+                boxPos: new Vector3(0f, 0.4f, 3.5f), boxSize: new Vector3(14f, 2.2f, 10f),
+                rot: Vector3.zero, mat: m_ParticleMatSoft, stretch: false);
+
+            m_SunsetMotes = CreateParticleLayer(
+                "Sunset Golden Motes", maxParticles: 64, lifetime: 4.8f, speed: 0.14f, size: 0.042f,
+                color: new Color(1.0f, 0.72f, 0.38f, 0.42f),
+                boxPos: new Vector3(0f, 0.8f, 2.2f), boxSize: new Vector3(9f, 3.8f, 9f),
+                rot: new Vector3(-90f, 0f, 0f), mat: m_ParticleMatSoft, stretch: false);
+
+            m_HallDust = CreateParticleLayer(
+                "Film Hall Projector Dust", maxParticles: 70, lifetime: 6.0f, speed: 0.09f, size: 0.028f,
+                color: new Color(1.0f, 0.90f, 0.72f, 0.34f),
+                boxPos: new Vector3(0f, 1.4f, 2.4f), boxSize: new Vector3(7f, 3.4f, 7f),
+                rot: Vector3.zero, mat: m_ParticleMatSoft, stretch: false);
+        }
+
+        ParticleSystem CreateParticleLayer(string name, int maxParticles, float lifetime, float speed, float size,
+            Color color, Vector3 boxPos, Vector3 boxSize, Vector3 rot, Material mat, bool stretch)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(transform, false);
+            var ps = go.AddComponent<ParticleSystem>();
+            var main = ps.main;
+            main.playOnAwake = false;
+            main.loop = true;
+            main.maxParticles = maxParticles;
+            main.startLifetime = lifetime;
+            main.startSpeed = speed;
+            main.startSize = size;
+            main.startColor = color;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+
+            var shape = ps.shape;
+            shape.shapeType = ParticleSystemShapeType.Box;
+            shape.position = boxPos;
+            shape.scale = boxSize;
+            shape.rotation = rot;
+
+            var rend = go.GetComponent<ParticleSystemRenderer>();
+            rend.sharedMaterial = mat;
+            rend.shadowCastingMode = ShadowCastingMode.Off;
+            rend.receiveShadows = false;
+            if (stretch)
+            {
+                rend.renderMode = ParticleSystemRenderMode.Stretch;
+                rend.lengthScale = 5.5f;
+            }
+            else
+            {
+                rend.renderMode = ParticleSystemRenderMode.Billboard;
+            }
+
+            ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            return ps;
+        }
+
+        void UpdateSceneParticles()
+        {
+            bool active = m_EffectsEnabled && !m_VideoActive && m_Immersion > 0.15f;
+            SetParticleActive(m_OceanSpray, active && m_Background == FlatBackground.Ocean, 22f);
+            SetParticleActive(m_RainStreaks, active && m_Background == FlatBackground.Rainforest, 145f);
+            SetParticleActive(m_ForestMist, active && m_Background == FlatBackground.Rainforest, 6f);
+            SetParticleActive(m_SunsetMotes, active && m_Background == FlatBackground.Sunset, 12f);
+            SetParticleActive(m_HallDust, active && m_Background == FlatBackground.FilmHall, 11f);
+        }
+
+        static void SetParticleActive(ParticleSystem ps, bool on, float rate)
+        {
+            if (ps == null)
+                return;
+            var em = ps.emission;
+            em.rateOverTime = on ? rate : 0f;
+            if (on)
+            {
+                if (!ps.isPlaying)
+                    ps.Play();
+            }
+            else if (ps.isPlaying)
+            {
+                ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            }
         }
 
         void EnsureVideoPlayer()
@@ -144,7 +283,7 @@ namespace CardboardXR.Demos.FlatViewer
             m_VideoPlayer.isLooping = true;
             m_VideoPlayer.source = VideoSource.Url;
             m_VideoPlayer.renderMode = VideoRenderMode.RenderTexture;
-            m_VideoPlayer.audioOutputMode = VideoAudioOutputMode.None; // Keep dedicated ambient audio loops clean.
+            m_VideoPlayer.audioOutputMode = VideoAudioOutputMode.None;
             m_VideoPlayer.skipOnDrop = true;
             m_VideoPlayer.prepareCompleted += OnVideoPrepared;
             m_VideoPlayer.errorReceived += OnVideoError;
@@ -166,6 +305,8 @@ namespace CardboardXR.Demos.FlatViewer
 
         void OnDestroy()
         {
+            if (m_EffectsEnabled)
+                RestoreCoreState();
             if (m_VideoPlayer != null)
             {
                 m_VideoPlayer.prepareCompleted -= OnVideoPrepared;
@@ -174,6 +315,8 @@ namespace CardboardXR.Demos.FlatViewer
             }
             ReleaseVideoRT();
             if (m_DomeMaterial != null) Destroy(m_DomeMaterial);
+            if (m_ParticleMatSoft != null) Destroy(m_ParticleMatSoft);
+            if (m_ParticleMatRain != null) Destroy(m_ParticleMatRain);
             if (m_DomeMesh != null) Destroy(m_DomeMesh);
             if (s_Instance == this)
                 s_Instance = null;
@@ -182,13 +325,21 @@ namespace CardboardXR.Demos.FlatViewer
         void LateUpdate()
         {
             var core = CoreServices.Instance;
+            if (m_PendingZenApply && m_EffectsEnabled && core != null)
+            {
+                EnterZen3DofMode();
+                ApplyShaderState();
+                UpdateSceneParticles();
+                Changed?.Invoke();
+            }
             if (core != null && core.Head != null)
             {
                 transform.position = core.Head.position;
                 if (m_Dome != null && m_Dome.activeSelf && !m_VideoActive
                     && m_Background != FlatBackground.Void && m_Background != FlatBackground.Passthrough)
                 {
-                    m_DomeYaw = (m_DomeYaw + k_SkyDriftDegPerSec * Time.unscaledDeltaTime) % 360f;
+                    if (!m_EffectsEnabled)
+                        m_DomeYaw = (m_DomeYaw + k_SkyDriftDegPerSec * Time.unscaledDeltaTime) % 360f;
                     m_Dome.transform.rotation = Quaternion.Euler(0f, m_DomeYaw, 0f);
                 }
                 else if (m_Dome != null && m_VideoActive)
@@ -198,10 +349,65 @@ namespace CardboardXR.Demos.FlatViewer
             }
         }
 
+        public void SetEffectsEnabled(bool enabled)
+        {
+            if (m_EffectsEnabled == enabled)
+                return;
+            m_EffectsEnabled = enabled;
+            if (enabled)
+                EnterZen3DofMode();
+            else
+                RestoreCoreState();
+            ApplyShaderState();
+            UpdateSceneParticles();
+            SavePrefs();
+            Changed?.Invoke();
+        }
+
+        void EnterZen3DofMode()
+        {
+            var core = CoreServices.Instance;
+            if (core == null)
+            {
+                m_PendingZenApply = true;
+                return;
+            }
+            m_PendingZenApply = false;
+            if (!m_HasSavedCore)
+            {
+                m_SavedCoreState = core.State;
+                m_SavedPinchEnabled = core.PinchInput != null && core.PinchInput.enabled;
+                m_SavedDisableScanning = core.Boundary != null && core.Boundary.DisableScanning;
+                m_HasSavedCore = true;
+            }
+            // Shut down AR camera feed, LiDAR plane scanning, 6DoF tracking, and MediaPipe hand AI.
+            core.Apply(new CoreState(false, false, false));
+            if (core.PinchInput != null)
+                core.PinchInput.enabled = false;
+            if (core.Boundary != null)
+                core.Boundary.DisableScanning = true;
+            m_Immersion = 1.0f;
+            if (m_Background == FlatBackground.Passthrough)
+                ApplyBackground(FlatBackground.Ocean, syncPassthrough: false);
+        }
+
+        void RestoreCoreState()
+        {
+            var core = CoreServices.Instance;
+            if (core == null || !m_HasSavedCore)
+                return;
+            core.Apply(m_SavedCoreState);
+            if (core.PinchInput != null)
+                core.PinchInput.enabled = m_SavedPinchEnabled;
+            if (core.Boundary != null)
+                core.Boundary.DisableScanning = m_SavedDisableScanning;
+            m_HasSavedCore = false;
+        }
+
         public void LoadPrefs()
         {
             if (PlayerPrefs.HasKey(k_PrefBackground))
-                m_Background = FlatScreen.ClampBackgroundIndex(PlayerPrefs.GetInt(k_PrefBackground, (int)FlatBackground.Cinema));
+                m_Background = FlatScreen.ClampBackgroundIndex(PlayerPrefs.GetInt(k_PrefBackground, (int)FlatBackground.Ocean));
             if (PlayerPrefs.HasKey(k_PrefDim))
                 m_Dim = Mathf.Clamp01(PlayerPrefs.GetFloat(k_PrefDim, 0f));
             if (PlayerPrefs.HasKey(k_PrefImmersion))
@@ -212,6 +418,8 @@ namespace CardboardXR.Demos.FlatViewer
                 m_AmbienceEnabled = PlayerPrefs.GetInt(k_PrefAmbience, 1) != 0;
             if (PlayerPrefs.HasKey(k_PrefAmbienceVol))
                 m_AmbienceVolume = Mathf.Clamp01(PlayerPrefs.GetFloat(k_PrefAmbienceVol, k_DefaultAmbienceVolume));
+            if (PlayerPrefs.HasKey(k_PrefEffects))
+                m_EffectsEnabled = PlayerPrefs.GetInt(k_PrefEffects, 0) != 0;
             if (PlayerPrefs.HasKey(k_PrefVideoPath))
                 m_VideoPathOrUrl = PlayerPrefs.GetString(k_PrefVideoPath, "");
             if (m_AmbienceSource != null)
@@ -229,6 +437,7 @@ namespace CardboardXR.Demos.FlatViewer
             PlayerPrefs.SetFloat(k_PrefBrightness, m_Brightness);
             PlayerPrefs.SetInt(k_PrefAmbience, m_AmbienceEnabled ? 1 : 0);
             PlayerPrefs.SetFloat(k_PrefAmbienceVol, m_AmbienceVolume);
+            PlayerPrefs.SetInt(k_PrefEffects, m_EffectsEnabled ? 1 : 0);
             PlayerPrefs.SetString(k_PrefVideoPath, m_VideoActive ? (m_VideoPathOrUrl ?? "") : "");
             PlayerPrefs.Save();
         }
@@ -238,7 +447,14 @@ namespace CardboardXR.Demos.FlatViewer
             StopVideoInternal();
             m_Background = bg;
 
-            if (syncPassthrough && CoreServices.Instance != null && CoreServices.Instance.Passthrough != null)
+            if (bg == FlatBackground.Passthrough && m_EffectsEnabled)
+            {
+                m_EffectsEnabled = false;
+                m_PendingZenApply = false;
+                RestoreCoreState();
+            }
+
+            if (syncPassthrough && CoreServices.Instance != null && CoreServices.Instance.Passthrough != null && !m_EffectsEnabled)
             {
                 bool wantPassthrough = bg == FlatBackground.Passthrough || m_Immersion < 0.05f;
                 CoreServices.Instance.Passthrough.Choose(wantPassthrough);
@@ -266,15 +482,26 @@ namespace CardboardXR.Demos.FlatViewer
                 }
             }
 
+            ApplyShaderState();
+            UpdateSceneParticles();
             ApplyAmbience(bg);
             SavePrefs();
             Changed?.Invoke();
         }
 
+        void ApplyShaderState()
+        {
+            if (m_DomeMaterial == null)
+                return;
+            if (m_DomeMaterial.HasProperty(k_SceneModeId))
+                m_DomeMaterial.SetFloat(k_SceneModeId, m_VideoActive ? 0f : SceneModeFor(m_Background));
+            if (m_DomeMaterial.HasProperty(k_EffectIntensityId))
+                m_DomeMaterial.SetFloat(k_EffectIntensityId, m_EffectsEnabled && !m_VideoActive ? 1f : 0f);
+        }
+
         public void CycleBackground(int delta = 1) =>
             ApplyBackground(FlatScreen.StepBackground(m_Background, delta), syncPassthrough: true);
 
-        /// <summary>Loads a looping MP4/MOV/M4V file or http(s) stream onto the global environment dome.</summary>
         public bool LoadVideoEnvironment(string pathOrUrl, string displayName = null, bool persist = true)
         {
             if (string.IsNullOrWhiteSpace(pathOrUrl))
@@ -299,13 +526,15 @@ namespace CardboardXR.Demos.FlatViewer
 
             if (m_Dome != null)
                 m_Dome.SetActive(m_Immersion > 0.02f);
-            if (CoreServices.Instance != null && CoreServices.Instance.Passthrough != null && m_Immersion >= 0.05f)
+            if (!m_EffectsEnabled && CoreServices.Instance != null && CoreServices.Instance.Passthrough != null && m_Immersion >= 0.05f)
                 CoreServices.Instance.Passthrough.Choose(false);
 
             m_VideoPlayer.Stop();
             m_VideoPlayer.url = trimmed;
             m_VideoPlayer.Prepare();
 
+            ApplyShaderState();
+            UpdateSceneParticles();
             ApplyAmbience(m_Background);
             if (persist) SavePrefs();
             Changed?.Invoke();
@@ -370,7 +599,6 @@ namespace CardboardXR.Demos.FlatViewer
             }
         }
 
-        /// <summary>Pauses the background MP4 dome while a foreground video app plays to prevent dual-4K decode stalls.</summary>
         public void PauseVideoForForegroundMedia(bool pause)
         {
             m_VideoPausedForMedia = pause;
@@ -447,12 +675,20 @@ namespace CardboardXR.Demos.FlatViewer
         public void SetImmersion(float immersion)
         {
             m_Immersion = Mathf.Clamp01(immersion);
+            if (m_Immersion < 0.98f && m_EffectsEnabled)
+            {
+                m_EffectsEnabled = false;
+                m_PendingZenApply = false;
+                RestoreCoreState();
+                ApplyShaderState();
+            }
             if (m_Dome != null)
                 m_Dome.SetActive((m_VideoActive || m_Background != FlatBackground.Passthrough) && m_Immersion > 0.02f);
-            if (CoreServices.Instance != null && CoreServices.Instance.Passthrough != null
+            if (!m_EffectsEnabled && CoreServices.Instance != null && CoreServices.Instance.Passthrough != null
                 && (m_VideoActive || m_Background != FlatBackground.Passthrough))
                 CoreServices.Instance.Passthrough.Choose(m_Immersion < 0.98f);
             ApplyTint();
+            UpdateSceneParticles();
             SavePrefs();
             Changed?.Invoke();
         }
@@ -491,8 +727,9 @@ namespace CardboardXR.Demos.FlatViewer
                 SetDomeColor(new Color(0.01f, 0.01f, 0.02f, m_Immersion));
                 return;
             }
-            float b = ComputeSurfaceBrightness(m_Dim, m_Brightness) * m_Immersion;
-            SetDomeColor(new Color(b, b, b, 1f));
+            float b = ComputeSurfaceBrightness(m_Dim, m_Brightness);
+            // True alpha blend into AR passthrough via LiveEnvironmentDome shader.
+            SetDomeColor(new Color(b, b, b, m_Immersion));
         }
 
         void ApplyAmbience(FlatBackground bg)
@@ -543,40 +780,49 @@ namespace CardboardXR.Demos.FlatViewer
         public static float ComputeSurfaceBrightness(float dim, float brightness) =>
             Mathf.Lerp(1.0f, 0.08f, Mathf.Clamp01(dim)) * Mathf.Clamp(brightness, 0.35f, 1f);
 
+        public static float SceneModeFor(FlatBackground bg) => bg switch
+        {
+            FlatBackground.Ocean => 1f,
+            FlatBackground.Rainforest => 2f,
+            FlatBackground.Sunset => 3f,
+            FlatBackground.FilmHall => 4f,
+            _ => 0f,
+        };
+
         public static string ResourcePathFor(FlatBackground bg) => bg switch
         {
-            FlatBackground.Cinema => "VisionOS/Environments/env_cinema",
-            FlatBackground.Aurora => "VisionOS/Environments/env_aurora",
-            FlatBackground.AlpineLake => "VisionOS/Environments/env_alpine_lake",
-            FlatBackground.DesertDusk => "VisionOS/Environments/env_desert_dusk",
-            FlatBackground.SunsetBeach => "VisionOS/Environments/env_sunset_beach",
-            FlatBackground.NightSky => "VisionOS/Environments/env_night_sky",
-            FlatBackground.Cloudscape => "VisionOS/Environments/env_cloudscape",
+            FlatBackground.Ocean => "VisionOS/Environments/env_ocean",
+            FlatBackground.Rainforest => "VisionOS/Environments/env_rainforest",
+            FlatBackground.Sunset => "VisionOS/Environments/env_sunset",
+            FlatBackground.FilmHall => "VisionOS/Environments/env_filmhall",
             _ => null,
         };
 
         public static string AmbienceResourceFor(FlatBackground bg) => bg switch
         {
-            FlatBackground.Cinema => "VisionOS/Audio/amb_fireplace",
-            FlatBackground.Aurora => "VisionOS/Audio/amb_wind",
-            FlatBackground.AlpineLake => "VisionOS/Audio/amb_rain",
-            FlatBackground.DesertDusk => "VisionOS/Audio/amb_night",
-            FlatBackground.SunsetBeach => "VisionOS/Audio/amb_sea",
-            FlatBackground.NightSky => "VisionOS/Audio/amb_night",
-            FlatBackground.Cloudscape => "VisionOS/Audio/amb_wind",
+            FlatBackground.Ocean => "VisionOS/Audio/amb_sea",
+            FlatBackground.Rainforest => "VisionOS/Audio/amb_rain",
+            FlatBackground.Sunset => "VisionOS/Audio/amb_wind",
+            FlatBackground.FilmHall => "VisionOS/Audio/amb_fireplace",
             _ => null,
         };
 
         public static string AmbienceLabel(FlatBackground bg) => bg switch
         {
-            FlatBackground.Cinema => "Fireplace",
-            FlatBackground.Aurora => "Breeze",
-            FlatBackground.AlpineLake => "Rain + Wind",
-            FlatBackground.DesertDusk => "Desert Night",
-            FlatBackground.SunsetBeach => "Ocean Waves",
-            FlatBackground.NightSky => "Calm Night",
-            FlatBackground.Cloudscape => "High Wind",
+            FlatBackground.Ocean => "Ocean Waves",
+            FlatBackground.Rainforest => "Rain + Mist",
+            FlatBackground.Sunset => "Warm Breeze",
+            FlatBackground.FilmHall => "Cozy Hall",
             _ => "Silent",
+        };
+
+        public static string EffectsLabel(FlatBackground bg) => bg switch
+        {
+            FlatBackground.Ocean => "Ripples, clouds & sea spray",
+            FlatBackground.Rainforest => "Rain, mist & window drops",
+            FlatBackground.Sunset => "Glowing clouds & golden motes",
+            FlatBackground.FilmHall => "Projector beam & dust motes",
+            _ => "No active weather effects",
         };
 
         static Mesh BuildInwardSphere(float radius, int rings, int segments)

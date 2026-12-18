@@ -10,14 +10,11 @@ namespace CardboardXR.Demos.FlatViewer
     public enum FlatBackground
     {
         Void = 0,
-        Cinema = 1,
-        Aurora = 2,
-        AlpineLake = 3,
-        DesertDusk = 4,
-        SunsetBeach = 5,
-        NightSky = 6,
-        Cloudscape = 7,
-        Passthrough = 8,
+        Ocean = 1,
+        Rainforest = 2,
+        Sunset = 3,
+        FilmHall = 4,
+        Passthrough = 5,
     }
 
     /// <summary>
@@ -27,7 +24,7 @@ namespace CardboardXR.Demos.FlatViewer
     /// </summary>
     public class FlatScreen : MonoBehaviour
     {
-        public const int k_BackgroundCount = 9;
+        public const int k_BackgroundCount = 6;
         public const float k_DefaultDistance = 3.5f;
         public const float k_DefaultHeightMeters = 1.65f;
         public const float k_MinScale = 0.5f;
@@ -47,21 +44,21 @@ namespace CardboardXR.Demos.FlatViewer
         static readonly int k_CullId = Shader.PropertyToID("_Cull");
 
         [SerializeField] Material m_ScreenMaterial;
-        [SerializeField] Texture2D m_CinemaTex;
-        [SerializeField] Texture2D m_AuroraTex;
-        [SerializeField] Texture2D m_AlpineLakeTex;
-        [SerializeField] Texture2D m_DesertDuskTex;
-        [SerializeField] Texture2D m_SunsetBeachTex;
-        [SerializeField] Texture2D m_NightSkyTex;
-        [SerializeField] Texture2D m_CloudscapeTex;
+        [SerializeField] Texture2D m_OceanTex;
+        [SerializeField] Texture2D m_RainforestTex;
+        [SerializeField] Texture2D m_SunsetTex;
+        [SerializeField] Texture2D m_FilmHallTex;
 
         readonly GameObject[] m_Eyes = new GameObject[2];
         readonly Material[] m_EyeMaterials = new Material[2];
         GameObject m_ScreenRoot;
         AudioSource m_ScreenAudio;
         GameObject m_Frame;
+        GameObject m_RainOverlay;
+        Material m_RainOverlayMat;
         Mesh m_ScreenMesh;
         Mesh m_FrameMesh;
+        Mesh m_RainMesh;
         MeshCollider m_ScreenCollider;
         GameObject m_Dome;
         Mesh m_DomeMesh;
@@ -84,7 +81,7 @@ namespace CardboardXR.Demos.FlatViewer
         float m_YawDeg;
         float m_PitchDeg;
         bool m_Moving;
-        FlatBackground m_Background = FlatBackground.Cinema;
+        FlatBackground m_Background = FlatBackground.Ocean;
 
         public event Action ScreenClicked;
         public event Action<bool> GrabBarToggled;
@@ -134,6 +131,21 @@ namespace CardboardXR.Demos.FlatViewer
             frameRend.sharedMaterial = frameMat;
             frameRend.shadowCastingMode = ShadowCastingMode.Off;
             frameRend.receiveShadows = false;
+
+            // Curved glass raindrops overlay (active when Rainforest + Live Effects Zen mode are on).
+            var rainShader = Resources.Load<Shader>("VisionOS/Shaders/RaindropWindow") ?? Shader.Find("CardboardXR/RaindropWindow");
+            if (rainShader != null)
+            {
+                m_RainOverlay = new GameObject("Raindrop Glass Overlay");
+                m_RainOverlay.transform.SetParent(m_ScreenRoot.transform, false);
+                m_RainOverlay.AddComponent<MeshFilter>();
+                var rainRend = m_RainOverlay.AddComponent<MeshRenderer>();
+                m_RainOverlayMat = new Material(rainShader) { name = "Flat Screen Raindrops" };
+                rainRend.sharedMaterial = m_RainOverlayMat;
+                rainRend.shadowCastingMode = ShadowCastingMode.Off;
+                rainRend.receiveShadows = false;
+                m_RainOverlay.SetActive(false);
+            }
 
             for (int eye = 0; eye < 2; eye++)
             {
@@ -232,11 +244,13 @@ namespace CardboardXR.Demos.FlatViewer
             {
                 if (mat != null) Destroy(mat);
             }
+            if (m_RainOverlayMat != null) Destroy(m_RainOverlayMat);
             if (m_DomeMaterial != null) Destroy(m_DomeMaterial);
             if (m_ProceduralFallbackTex != null) Destroy(m_ProceduralFallbackTex);
             if (m_DomeMesh != null) Destroy(m_DomeMesh);
             if (m_ScreenMesh != null) Destroy(m_ScreenMesh);
             if (m_FrameMesh != null) Destroy(m_FrameMesh);
+            if (m_RainMesh != null) Destroy(m_RainMesh);
             if (m_GrabBarMat != null) Destroy(m_GrabBarMat);
             if (m_ScaleHandleMat != null) Destroy(m_ScaleHandleMat);
             if (m_Frame != null)
@@ -271,6 +285,20 @@ namespace CardboardXR.Demos.FlatViewer
                 m_PitchDeg = Mathf.Clamp(Mathf.Asin(Mathf.Clamp(fwd.y, -1f, 1f)) * Mathf.Rad2Deg, -45f, 45f);
             }
 
+            if (m_RainOverlay != null)
+            {
+                var env = GlobalEnvironment.Instance;
+                bool showDrops = m_ScreenRoot != null && m_ScreenRoot.activeSelf
+                    && env != null && env.EffectsEnabled && !env.IsVideoEnvironmentActive
+                    && env.Background == FlatBackground.Rainforest;
+                if (m_RainOverlay.activeSelf != showDrops)
+                    m_RainOverlay.SetActive(showDrops);
+                if (showDrops)
+                {
+                    m_RainOverlay.transform.localPosition = Vector3.zero;
+                    m_RainOverlay.transform.localScale = Vector3.one;
+                }
+            }
             PlaceScreen(core.Head.position);
         }
 
@@ -347,7 +375,7 @@ namespace CardboardXR.Demos.FlatViewer
         public void LoadEnvironmentPrefs()
         {
             if (PlayerPrefs.HasKey(k_PrefBackground))
-                m_Background = ClampBackgroundIndex(PlayerPrefs.GetInt(k_PrefBackground, (int)FlatBackground.Cinema));
+                m_Background = ClampBackgroundIndex(PlayerPrefs.GetInt(k_PrefBackground, (int)FlatBackground.Ocean));
             if (PlayerPrefs.HasKey(k_PrefDim))
                 m_EnvironmentDim = ClampDim(PlayerPrefs.GetFloat(k_PrefDim, 0f));
             m_PrefsLoaded = true;
@@ -456,13 +484,10 @@ namespace CardboardXR.Demos.FlatViewer
 
         Texture2D GetBundledTexture(FlatBackground bg) => bg switch
         {
-            FlatBackground.Cinema => m_CinemaTex,
-            FlatBackground.Aurora => m_AuroraTex,
-            FlatBackground.AlpineLake => m_AlpineLakeTex,
-            FlatBackground.DesertDusk => m_DesertDuskTex,
-            FlatBackground.SunsetBeach => m_SunsetBeachTex,
-            FlatBackground.NightSky => m_NightSkyTex,
-            FlatBackground.Cloudscape => m_CloudscapeTex,
+            FlatBackground.Ocean => m_OceanTex,
+            FlatBackground.Rainforest => m_RainforestTex,
+            FlatBackground.Sunset => m_SunsetTex,
+            FlatBackground.FilmHall => m_FilmHallTex,
             _ => null,
         };
 
@@ -504,6 +529,12 @@ namespace CardboardXR.Demos.FlatViewer
             {
                 m_Frame.transform.localScale = Vector3.one;
                 m_Frame.GetComponent<MeshFilter>().sharedMesh = m_FrameMesh;
+            }
+            if (m_RainOverlay != null)
+            {
+                if (m_RainMesh != null) Destroy(m_RainMesh);
+                m_RainMesh = BuildArcMesh("Curved Rain Overlay Mesh", width, height, arcAngleRad, k_ArcSegments, -0.008f);
+                m_RainOverlay.GetComponent<MeshFilter>().sharedMesh = m_RainMesh;
             }
 
             float barY = -(height * 0.5f + 0.20f);
@@ -596,7 +627,7 @@ namespace CardboardXR.Demos.FlatViewer
         }
 
         public static FlatBackground ClampBackgroundIndex(int index) =>
-            index >= 0 && index < k_BackgroundCount ? (FlatBackground)index : FlatBackground.Cinema;
+            index >= 0 && index < k_BackgroundCount ? (FlatBackground)index : FlatBackground.Ocean;
 
         public static float ComputeOneHandPinchScale(float startScale, Vector2 dragDeltaPx)
         {
@@ -621,15 +652,12 @@ namespace CardboardXR.Demos.FlatViewer
         public static string BackgroundLabel(FlatBackground bg) => bg switch
         {
             FlatBackground.Void => "Void",
-            FlatBackground.Cinema => "Wooden Lounge",
-            FlatBackground.Aurora => "Winter Lake",
-            FlatBackground.AlpineLake => "Alpine Dawn",
-            FlatBackground.DesertDusk => "Desert Night",
-            FlatBackground.SunsetBeach => "Blazing Sunset",
-            FlatBackground.NightSky => "Starry Night",
-            FlatBackground.Cloudscape => "Sunset Clouds",
+            FlatBackground.Ocean => "Ocean",
+            FlatBackground.Rainforest => "Rainforest",
+            FlatBackground.Sunset => "Sunset",
+            FlatBackground.FilmHall => "Film Hall",
             FlatBackground.Passthrough => "Passthrough",
-            _ => "Wooden Lounge",
+            _ => "Ocean",
         };
 
         static Texture2D GenerateFallbackGradient(FlatBackground bg)
@@ -638,18 +666,14 @@ namespace CardboardXR.Demos.FlatViewer
             bool stars = false;
             switch (bg)
             {
-                case FlatBackground.Aurora:
-                    top = new Color(0.02f, 0.06f, 0.12f); mid = new Color(0.08f, 0.55f, 0.44f); bot = new Color(0.02f, 0.05f, 0.09f); stars = true; break;
-                case FlatBackground.AlpineLake:
-                    top = new Color(0.04f, 0.07f, 0.20f); mid = new Color(0.42f, 0.26f, 0.44f); bot = new Color(0.05f, 0.07f, 0.14f); stars = true; break;
-                case FlatBackground.DesertDusk:
-                    top = new Color(0.10f, 0.10f, 0.28f); mid = new Color(0.90f, 0.45f, 0.26f); bot = new Color(0.18f, 0.09f, 0.08f); break;
-                case FlatBackground.SunsetBeach:
-                    top = new Color(0.14f, 0.12f, 0.34f); mid = new Color(0.94f, 0.50f, 0.28f); bot = new Color(0.04f, 0.08f, 0.16f); break;
-                case FlatBackground.NightSky:
-                    top = new Color(0.01f, 0.02f, 0.06f); mid = new Color(0.07f, 0.11f, 0.24f); bot = new Color(0.01f, 0.01f, 0.03f); stars = true; break;
-                case FlatBackground.Cloudscape:
-                    top = new Color(0.06f, 0.08f, 0.22f); mid = new Color(0.76f, 0.44f, 0.56f); bot = new Color(0.14f, 0.13f, 0.26f); stars = true; break;
+                case FlatBackground.Ocean:
+                    top = new Color(0.14f, 0.32f, 0.52f); mid = new Color(0.36f, 0.56f, 0.68f); bot = new Color(0.04f, 0.16f, 0.24f); break;
+                case FlatBackground.Rainforest:
+                    top = new Color(0.06f, 0.14f, 0.10f); mid = new Color(0.12f, 0.24f, 0.16f); bot = new Color(0.04f, 0.09f, 0.06f); break;
+                case FlatBackground.Sunset:
+                    top = new Color(0.16f, 0.09f, 0.24f); mid = new Color(0.78f, 0.32f, 0.16f); bot = new Color(0.10f, 0.06f, 0.09f); break;
+                case FlatBackground.FilmHall:
+                    top = new Color(0.04f, 0.03f, 0.03f); mid = new Color(0.10f, 0.07f, 0.05f); bot = new Color(0.03f, 0.02f, 0.02f); break;
                 default:
                     top = new Color(0.03f, 0.03f, 0.05f); mid = new Color(0.11f, 0.09f, 0.14f); bot = new Color(0.03f, 0.02f, 0.04f); break;
             }

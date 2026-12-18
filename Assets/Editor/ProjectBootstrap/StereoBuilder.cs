@@ -790,7 +790,7 @@ namespace ProjectBootstrap
         {
             // Low, out of the way, until SettingsSummoner opens it in front of the user.
             const float pitch = -30f;
-            var panel = M3.Canvas("Gaze Panel", null, new Vector2(600f, k_ToolbarHeight), M3Theme.k_OverlayDistance,
+            var panel = M3.Canvas("Gaze Panel", null, new Vector2(640f, k_ToolbarHeight), M3Theme.k_OverlayDistance,
                 M3Theme.SurfaceContainerHigh, M3Theme.k_ShapeFull);
             panel.gameObject.AddComponent<GazeCanvas>();
             // In front of the origin, where the head starts, tilted to face it.
@@ -799,7 +799,7 @@ namespace ProjectBootstrap
 
             // The view switch isn't here: it's on the screen itself, in the settings menu, since it's
             // pressed with the phone in hand where this panel can't be reached.
-            var items = new M3Button[6];
+            var items = new M3Button[8];
             // Apps shows the app library above the panel (BuildLibrary), the way to the lobby and
             // between demos.
             var library = demos.gameObject.AddComponent<AppLibrary>();
@@ -808,10 +808,13 @@ namespace ProjectBootstrap
             items[2] = ToolbarItem(panel, "Tracking Mode", "view_in_ar", "6DoF", fusion.ToggleMode);
             items[3] = ToolbarItem(panel, "Passthrough", "visibility", "Passthrough", passthrough.Toggle);
             items[5] = ToolbarItem(panel, "Hands", "front_hand", "Hands", null);
+            // Wired at runtime by VisionOSHost so Core has no assembly dependency on FlatViewer.
+            items[6] = ToolbarItem(panel, "Scenes", "terrain", "Scenes", null);
+            items[7] = ToolbarItem(panel, "Controls", "tune", "Controls", null);
             return (items, panel);
         }
 
-        const float k_ToolbarItemWidth = 92f;
+        const float k_ToolbarItemWidth = 76f;
         const float k_ToolbarPadding = 12f;
         const float k_ToolbarItemY = 0f;
         // The items' 76 dp and the padding around them.
@@ -881,10 +884,10 @@ namespace ProjectBootstrap
         // Orders the items into their groups, with a divider before each group after the first.
         static void ArrangeToolbar(RectTransform panel, M3Button[] items)
         {
-            // Apps | Recenter, Scan Room | 6DoF, Passthrough, Hands.
-            var order = new[] { items[0], items[1], items[4], items[2], items[3], items[5] };
-            var groups = new[] { 0, 1, 1, 2, 2, 2 };
-            var dividers = new Image[3];
+            // Apps | Recenter, Scan Room | 6DoF, Passthrough, Hands | Scenes, Controls.
+            var order = new[] { items[0], items[1], items[4], items[2], items[3], items[5], items[6], items[7] };
+            var groups = new[] { 0, 1, 1, 2, 2, 2, 3, 3 };
+            var dividers = new Image[4];
             for (var g = 1; g < dividers.Length; g++)
             {
                 dividers[g] = M3.Surface($"Divider {g}", panel, Vector2.zero, new Vector2(1f, M3Toolbar.k_DividerHeight),

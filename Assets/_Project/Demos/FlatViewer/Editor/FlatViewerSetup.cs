@@ -31,13 +31,10 @@ namespace ProjectBootstrap
             var screen = new GameObject("Flat Screen").AddComponent<FlatScreen>();
             var serializedScreen = new SerializedObject(screen);
             serializedScreen.FindProperty("m_ScreenMaterial").objectReferenceValue = material;
-            WireTexture(serializedScreen, "m_CinemaTex", "env_cinema.jpg");
-            WireTexture(serializedScreen, "m_AuroraTex", "env_aurora.jpg");
-            WireTexture(serializedScreen, "m_AlpineLakeTex", "env_alpine_lake.jpg");
-            WireTexture(serializedScreen, "m_DesertDuskTex", "env_desert_dusk.jpg");
-            WireTexture(serializedScreen, "m_SunsetBeachTex", "env_sunset_beach.jpg");
-            WireTexture(serializedScreen, "m_NightSkyTex", "env_night_sky.jpg");
-            WireTexture(serializedScreen, "m_CloudscapeTex", "env_cloudscape.jpg");
+            WireTexture(serializedScreen, "m_OceanTex", "env_ocean.jpg");
+            WireTexture(serializedScreen, "m_RainforestTex", "env_rainforest.jpg");
+            WireTexture(serializedScreen, "m_SunsetTex", "env_sunset.jpg");
+            WireTexture(serializedScreen, "m_FilmHallTex", "env_filmhall.jpg");
             serializedScreen.ApplyModifiedPropertiesWithoutUndo();
 
             var demo = new GameObject("FlatViewer Demo").AddComponent<FlatViewerDemo>();
