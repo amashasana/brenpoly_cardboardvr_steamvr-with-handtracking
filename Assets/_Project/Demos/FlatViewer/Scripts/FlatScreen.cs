@@ -325,6 +325,12 @@ namespace CardboardXR.Demos.FlatViewer
         public void SetEnvironmentDim(float dim)
         {
             m_EnvironmentDim = ClampDim(dim);
+            if (GlobalEnvironment.Instance != null)
+            {
+                GlobalEnvironment.Instance.SetDim(m_EnvironmentDim);
+                if (m_Dome != null) m_Dome.SetActive(false);
+                return;
+            }
             ApplyDomeTint();
             SaveEnvironmentPrefs();
         }
@@ -394,6 +400,12 @@ namespace CardboardXR.Demos.FlatViewer
         public void ApplyBackground(FlatBackground bg)
         {
             m_Background = bg;
+            if (GlobalEnvironment.Instance != null)
+            {
+                if (m_Dome != null) m_Dome.SetActive(false);
+                GlobalEnvironment.Instance.ApplyBackground(bg, syncPassthrough: false);
+                return;
+            }
             if (m_Dome == null || m_DomeMaterial == null)
                 return;
 

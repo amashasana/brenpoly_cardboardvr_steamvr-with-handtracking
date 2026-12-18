@@ -8,7 +8,7 @@ namespace ProjectBootstrap
     // Registers the "Flat Viewer" entry in DemoCatalog.asset right after "360 Video" and generates FlatViewer.unity.
     class FlatViewerSetup : DemoSetup
     {
-        const string k_TexDir = "Assets/_Project/Demos/FlatViewer/Textures/";
+        const string k_TexDir = "Assets/_Project/Demos/FlatViewer/Resources/VisionOS/Environments/";
 
         public override string Name => "FlatViewer";
         public override int Order => 25;

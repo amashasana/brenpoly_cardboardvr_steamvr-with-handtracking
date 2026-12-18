@@ -156,5 +156,48 @@ namespace CardboardXR.Demos.FlatViewer.Tests
             Assert.AreEqual(EarphoneCommand.None, EarphoneClickBridge.ParseCommand("unknown"));
             Assert.AreEqual(EarphoneCommand.None, EarphoneClickBridge.ParseCommand(""));
         }
+
+        [Test]
+        public void ThermalGovernor_ReturnsExpectedBudgets()
+        {
+            Assert.AreEqual(60, ThermalGovernor.RecommendedTargetFps(0));
+            Assert.AreEqual(60, ThermalGovernor.RecommendedTargetFps(1));
+            Assert.AreEqual(45, ThermalGovernor.RecommendedTargetFps(2));
+            Assert.AreEqual(30, ThermalGovernor.RecommendedTargetFps(3));
+            Assert.AreEqual(1.0f, ThermalGovernor.RecommendedParticleRate(0), 0.001f);
+            Assert.AreEqual(0.0f, ThermalGovernor.RecommendedParticleRate(3), 0.001f);
+            Assert.AreEqual(0, ThermalGovernor.RecommendedMipmapLimit(2));
+            Assert.AreEqual(1, ThermalGovernor.RecommendedMipmapLimit(3));
+        }
+
+        [Test]
+        public void GlobalEnvironment_ResourcePathsAndAmbienceMatchAllWorlds()
+        {
+            Assert.AreEqual("VisionOS/Environments/env_cinema", GlobalEnvironment.ResourcePathFor(FlatBackground.Cinema));
+            Assert.AreEqual("VisionOS/Environments/env_alpine_lake", GlobalEnvironment.ResourcePathFor(FlatBackground.AlpineLake));
+            Assert.AreEqual("VisionOS/Environments/env_sunset_beach", GlobalEnvironment.ResourcePathFor(FlatBackground.SunsetBeach));
+            Assert.IsNull(GlobalEnvironment.ResourcePathFor(FlatBackground.Void));
+            Assert.IsNull(GlobalEnvironment.ResourcePathFor(FlatBackground.Passthrough));
+            Assert.AreEqual("VisionOS/Audio/amb_rain", GlobalEnvironment.AmbienceResourceFor(FlatBackground.AlpineLake));
+            Assert.AreEqual("VisionOS/Audio/amb_sea", GlobalEnvironment.AmbienceResourceFor(FlatBackground.SunsetBeach));
+            Assert.AreEqual("VisionOS/Audio/amb_wind", GlobalEnvironment.AmbienceResourceFor(FlatBackground.Cloudscape));
+        }
+
+        [Test]
+        public void GlobalEnvironment_ComputeSurfaceBrightness_ClampsSafely()
+        {
+            Assert.AreEqual(1.0f, GlobalEnvironment.ComputeSurfaceBrightness(0f, 1f), 0.001f);
+            Assert.AreEqual(0.08f, GlobalEnvironment.ComputeSurfaceBrightness(1f, 1f), 0.001f);
+            Assert.AreEqual(0.35f, GlobalEnvironment.ComputeSurfaceBrightness(0f, 0.1f), 0.001f);
+        }
+
+        [Test]
+        public void WindowGrabBar_ComputeTwoHandScale_ClampsCorrectly()
+        {
+            Assert.AreEqual(1.5f, WindowGrabBar.ComputeTwoHandScale(1.0f, 0.2f, 0.3f), 0.001f);
+            Assert.AreEqual(2.5f, WindowGrabBar.ComputeTwoHandScale(1.0f, 0.1f, 5.0f), 0.001f);
+            Assert.AreEqual(0.5f, WindowGrabBar.ComputeTwoHandScale(1.0f, 1.0f, 0.05f), 0.001f);
+            Assert.AreEqual(1.2f, WindowGrabBar.ComputeTwoHandScale(1.2f, 0.0f, 0.5f), 0.001f);
+        }
     }
 }

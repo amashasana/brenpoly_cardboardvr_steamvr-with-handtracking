@@ -48,6 +48,11 @@ namespace CardboardXR.Demos.FlatViewer
             if (Time.unscaledTime - m_LastHoverTime < 0.08f)
                 return;
             m_LastHoverTime = Time.unscaledTime;
+            if (UiSoundBank.Instance != null)
+            {
+                UiSoundBank.PlayHover();
+                return;
+            }
             m_Source.PlayOneShot(m_HoverClip);
         }
 
@@ -59,6 +64,11 @@ namespace CardboardXR.Demos.FlatViewer
             if (Time.unscaledTime - m_LastClickTime < 0.04f)
                 return;
             m_LastClickTime = Time.unscaledTime;
+            if (UiSoundBank.Instance != null)
+            {
+                UiSoundBank.PlayClick();
+                return;
+            }
             m_Source.PlayOneShot(m_ClickClip);
         }
 
