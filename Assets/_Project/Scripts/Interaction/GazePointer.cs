@@ -60,6 +60,9 @@ namespace CardboardXR.Interaction
         // A ray to point with instead of the head's forward line.
         public Ray? RayOverride { get; set; }
 
+        // Hides the center reticle without disabling raycasting (e.g., while fullscreen video plays).
+        public bool SuppressReticle { get; set; }
+
         PointerEventData EventData =>
             m_EventData ??= new PointerEventData(EventSystem.current) { button = PointerEventData.InputButton.Left };
 
@@ -86,7 +89,7 @@ namespace CardboardXR.Interaction
             if (m_Reticle == null)
                 return;
             // The reticle sits on the head's forward line, so it hides while another ray points.
-            var showReticle = !RayOverride.HasValue;
+            var showReticle = !RayOverride.HasValue && !SuppressReticle;
             if (m_Reticle.gameObject.activeSelf != showReticle)
                 m_Reticle.gameObject.SetActive(showReticle);
             m_Reticle.SetTarget(TargetDistance, IsInteractive(m_Target));

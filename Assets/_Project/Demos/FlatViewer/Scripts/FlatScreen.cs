@@ -92,10 +92,13 @@ namespace CardboardXR.Demos.FlatViewer
 
         public float Scale => m_Scale;
         public float Curvature => m_Curvature;
-        public float EnvironmentDim => m_EnvironmentDim;
+        public float EnvironmentDim => GlobalEnvironment.Instance != null ? GlobalEnvironment.Instance.Dim : m_EnvironmentDim;
         public AudioSource ScreenAudioSource => m_ScreenAudio;
+        float m_MoveStartedAt;
         public bool IsMoving => m_Moving;
-        public FlatBackground Background => m_Background;
+        public bool IsHandleHovered => m_GrabHovered || m_ScaleHovered;
+        public float MoveElapsedSeconds => m_Moving ? Time.unscaledTime - m_MoveStartedAt : 0f;
+        public FlatBackground Background => GlobalEnvironment.Instance != null ? GlobalEnvironment.Instance.Background : m_Background;
 
         void Awake()
         {
@@ -249,9 +252,15 @@ namespace CardboardXR.Demos.FlatViewer
             if (core == null || core.Head == null)
                 return;
 
-            // Keep background dome centered on head without rotating.
+            // Yield the background dome to GlobalEnvironment when active so Live MP4 & Immersion work inside FlatViewer.
             if (m_Dome != null)
-                m_Dome.transform.SetPositionAndRotation(core.Head.position, Quaternion.identity);
+            {
+                bool useLocalDome = GlobalEnvironment.Instance == null && m_Background != FlatBackground.Passthrough;
+                if (m_Dome.activeSelf != useLocalDome)
+                    m_Dome.SetActive(useLocalDome);
+                if (useLocalDome)
+                    m_Dome.transform.SetPositionAndRotation(core.Head.position, Quaternion.identity);
+            }
             if (m_ClickBackdrop != null)
                 m_ClickBackdrop.transform.SetPositionAndRotation(core.Head.position, Quaternion.identity);
 
@@ -363,6 +372,8 @@ namespace CardboardXR.Demos.FlatViewer
         public void SetMoving(bool moving)
         {
             m_Moving = moving;
+            if (moving)
+                m_MoveStartedAt = Time.unscaledTime;
             RefreshHandleColors();
         }
 

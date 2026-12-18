@@ -91,12 +91,7 @@ namespace CardboardXR.Demos.FlatViewer
 #endif
         }
 
-        public static int RecommendedTargetFps(int thermalState) => thermalState switch
-        {
-            2 => 45,
-            3 => 30,
-            _ => 60,
-        };
+        public static int RecommendedTargetFps(int thermalState) => 60; // Keep head-tracked VR smooth at 60 fps; shed load via mipmaps instead.
 
         public static float RecommendedParticleRate(int thermalState) => thermalState switch
         {

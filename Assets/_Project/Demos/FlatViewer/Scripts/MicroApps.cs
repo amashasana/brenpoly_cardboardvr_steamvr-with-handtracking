@@ -48,6 +48,8 @@ namespace CardboardXR.Demos.FlatViewer
         readonly List<string> m_DocPaths = new();
         int m_DocIndex;
 
+        public Action OnWindowClosed;
+
         public void Open(MicroAppKind kind, Transform head)
         {
             UiSoundBank.PlayOpen();
@@ -69,6 +71,11 @@ namespace CardboardXR.Demos.FlatViewer
 
         public void CloseAll()
         {
+            if (m_NoteKeyboard != null)
+            {
+                m_NoteKeyboard.active = false;
+                m_NoteKeyboard = null;
+            }
             if (m_NotesPanel != null) m_NotesPanel.gameObject.SetActive(false);
             if (m_ClockPanel != null) m_ClockPanel.gameObject.SetActive(false);
             if (m_PhotosPanel != null) m_PhotosPanel.gameObject.SetActive(false);
@@ -131,6 +138,7 @@ namespace CardboardXR.Demos.FlatViewer
             {
                 UiSoundBank.PlayClose();
                 onClose?.Invoke();
+                OnWindowClosed?.Invoke();
             });
             WindowGrabBar.AttachToPanel(panel, 1.65f);
             panel.gameObject.SetActive(false);

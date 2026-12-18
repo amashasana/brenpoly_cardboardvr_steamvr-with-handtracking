@@ -52,6 +52,7 @@ namespace CardboardXR.Demos.FlatViewer
         float m_LibraryNoticeUntil;
         bool m_ShowingLibrary;
         bool m_ControlsShown;
+        float m_JustDroppedAt = -10f;
         bool m_SavedPassthrough;
         bool m_HasSavedPassthrough;
         bool m_SavedDisableScanning;
@@ -128,6 +129,7 @@ namespace CardboardXR.Demos.FlatViewer
             m_Picker = GetComponent<LocalVideoPicker>() ?? gameObject.AddComponent<LocalVideoPicker>();
             m_Screen.ResetPosition(m_Core.Head);
             BuildPanel();
+            VisionOSHost.Instance?.CloseAllPanels();
             Refresh();
             ShowLibrary();
         }
@@ -177,6 +179,9 @@ namespace CardboardXR.Demos.FlatViewer
         void CleanupInteractions()
         {
             m_HoveredButton = null;
+            if (m_Core != null && m_Core.Gaze != null)
+                m_Core.Gaze.SuppressReticle = false;
+            GlobalEnvironment.Instance?.PauseVideoForForegroundMedia(false);
             if (m_Earphones != null)
             {
                 m_Earphones.ClickPressed -= HandleEarphoneClick;
@@ -205,6 +210,32 @@ namespace CardboardXR.Demos.FlatViewer
             if (m_Core == null)
                 return;
             PollUrlKeyboard();
+
+            bool isPlaying = m_Player != null && m_Player.isPlaying;
+            GlobalEnvironment.Instance?.PauseVideoForForegroundMedia(isPlaying || (m_ActiveEntry != null && m_Player != null && !m_Player.isPrepared));
+
+            // Drop & lock moving screen on tap/click anywhere (after brief grace period).
+            if (m_Screen != null && m_Screen.IsMoving && m_Screen.MoveElapsedSeconds >= 0.22f)
+            {
+                var pointer = UnityEngine.InputSystem.Pointer.current;
+                if (pointer != null && pointer.press.wasPressedThisFrame)
+                {
+                    m_JustDroppedAt = Time.unscaledTime;
+                    m_Screen.SetMoving(false);
+                    HandleGrabBarToggled(false);
+                    UiSoundBank.PlaySelect();
+                }
+            }
+
+            // Hide center gaze reticle while watching fullscreen video cleanly so it never obstructs the view.
+            if (m_Core.Gaze != null)
+            {
+                bool hideReticle = isPlaying && !m_ShowingLibrary && !m_ControlsShown
+                    && (m_Screen == null || (!m_Screen.IsMoving && !m_Screen.IsHandleHovered))
+                    && m_HoveredButton == null;
+                m_Core.Gaze.SuppressReticle = hideReticle;
+            }
+
             if (m_ShowingLibrary)
                 UpdateLibraryLabels();
             else if (m_ControlsShown)
@@ -236,6 +267,7 @@ namespace CardboardXR.Demos.FlatViewer
             m_Screen.Show(null, default);
             m_Current = index;
             m_ActiveEntry = entry;
+            GlobalEnvironment.Instance?.PauseVideoForForegroundMedia(true);
             m_Player.url = entry.Url;
             m_Player.Prepare();
             m_Title.text = entry.Title;
@@ -281,6 +313,7 @@ namespace CardboardXR.Demos.FlatViewer
 
         void OnError(VideoPlayer player, string message)
         {
+            GlobalEnvironment.Instance?.PauseVideoForForegroundMedia(false);
             if (m_ActiveEntry != null)
                 m_ActiveEntry.Status = $"Couldn't play: {message}";
             Debug.LogWarning($"[FlatViewer] Playback error: {message}");
@@ -402,6 +435,12 @@ namespace CardboardXR.Demos.FlatViewer
         void HandleEarphoneClick()
         {
             m_Feedback?.PlayClick();
+            if (m_Screen != null && m_Screen.IsMoving)
+            {
+                m_Screen.SetMoving(false);
+                HandleGrabBarToggled(false);
+                return;
+            }
             if (m_HoveredButton != null && m_HoveredButton.Interactable && m_HoveredButton.Button != null)
             {
                 m_HoveredButton.Button.onClick.Invoke();
@@ -424,8 +463,11 @@ namespace CardboardXR.Demos.FlatViewer
 
         void OnScreenClicked()
         {
+            if (Time.unscaledTime - m_JustDroppedAt < 0.35f)
+                return;
             if (m_Screen.IsMoving)
             {
+                m_JustDroppedAt = Time.unscaledTime;
                 m_Screen.SetMoving(false);
                 UpdateControls();
                 return;

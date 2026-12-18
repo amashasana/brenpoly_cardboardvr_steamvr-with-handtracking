@@ -12,6 +12,23 @@ static id s_PauseTarget = nil;
 static id s_NextTarget = nil;
 static id s_PrevTarget = nil;
 
+// Ensures iOS plays Unity AudioSource output (UI sounds & ambience) even when the hardware
+// Ring/Silent switch is on, while allowing coexistence with other audio when EarPods remote
+// mode isn't claimed.
+extern "C" void AudioSession_EnsureActive(void)
+{
+    NSError* error = nil;
+    AVAudioSession* session = [AVAudioSession sharedInstance];
+    AVAudioSessionCategoryOptions opts = s_Active ? 0 : AVAudioSessionCategoryOptionMixWithOthers;
+    [session setCategory:AVAudioSessionCategoryPlayback withOptions:opts error:&error];
+    if (error != nil)
+        NSLog(@"[CardboardXR Audio] setCategory error: %@", error.localizedDescription);
+    error = nil;
+    [session setActive:YES error:&error];
+    if (error != nil)
+        NSLog(@"[CardboardXR Audio] setActive error: %@", error.localizedDescription);
+}
+
 static void SendCommand(const char* cmd)
 {
     if (!s_Active || s_TargetObject == nil)
@@ -100,4 +117,7 @@ extern "C" void EarphoneClick_Stop(void)
 
     [MPNowPlayingInfoCenter defaultCenter].nowPlayingInfo = nil;
     s_TargetObject = nil;
+
+    // Restore mixable Playback session so Home UI & ambient sounds keep working.
+    AudioSession_EnsureActive();
 }

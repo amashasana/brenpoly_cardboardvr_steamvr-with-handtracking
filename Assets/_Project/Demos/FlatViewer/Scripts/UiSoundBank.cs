@@ -2,16 +2,25 @@ using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
+#if UNITY_IOS && !UNITY_EDITOR
+using System.Runtime.InteropServices;
+#endif
 
 namespace CardboardXR.Demos.FlatViewer
 {
     /// <summary>
-    /// Global zero-latency UI sound manager backed by real CC0 glass audio clips in Resources.
-    /// Automatically hooks every active Button across Home, Settings, and every app.
+    /// Global zero-latency UI sound manager backed by uncompressed PCM WAV clips in Resources.
+    /// Ensures iOS AVAudioSession playback is active (bypassing the hardware mute switch),
+    /// guarantees an enabled AudioListener exists, and automatically hooks every Button.
     /// </summary>
     public class UiSoundBank : MonoBehaviour
     {
         public const string k_PrefVolume = "VisionOS.MasterVolume";
+
+#if UNITY_IOS && !UNITY_EDITOR
+        [DllImport("__Internal")]
+        static extern void AudioSession_EnsureActive();
+#endif
 
         static UiSoundBank s_Instance;
 
@@ -47,6 +56,14 @@ namespace CardboardXR.Demos.FlatViewer
             s_Instance = go.AddComponent<UiSoundBank>();
         }
 
+        public static void EnsureAudioSession()
+        {
+#if UNITY_IOS && !UNITY_EDITOR
+            try { AudioSession_EnsureActive(); }
+            catch { /* Ignore on non-iOS or simulator builds without the symbol. */ }
+#endif
+        }
+
         void Awake()
         {
             if (s_Instance != null && s_Instance != this)
@@ -57,6 +74,10 @@ namespace CardboardXR.Demos.FlatViewer
             s_Instance = this;
             DontDestroyOnLoad(gameObject);
 
+            EnsureAudioSession();
+            EnsureAudioListener();
+
+            AudioListener.pause = false;
             if (PlayerPrefs.HasKey(k_PrefVolume))
                 AudioListener.volume = Mathf.Clamp01(PlayerPrefs.GetFloat(k_PrefVolume, 1f));
             else
@@ -80,8 +101,19 @@ namespace CardboardXR.Demos.FlatViewer
             m_OpenClip = Resources.Load<AudioClip>("VisionOS/Audio/ui_open");
             m_CloseClip = Resources.Load<AudioClip>("VisionOS/Audio/ui_close");
 
+            Debug.Log($"[UiSoundBank] Loaded hover={m_HoverClip != null} press={m_ClickClip != null} select={m_SelectClip != null} open={m_OpenClip != null} close={m_CloseClip != null}");
+
             SceneManager.sceneLoaded += OnSceneLoaded;
             HookAllButtons();
+        }
+
+        void OnApplicationPause(bool paused)
+        {
+            if (!paused)
+            {
+                EnsureAudioSession();
+                EnsureAudioListener();
+            }
         }
 
         void OnDestroy()
@@ -91,14 +123,37 @@ namespace CardboardXR.Demos.FlatViewer
                 s_Instance = null;
         }
 
-        void OnSceneLoaded(Scene scene, LoadSceneMode mode) => m_NextSweepTime = Time.unscaledTime + 0.1f;
+        void OnSceneLoaded(Scene scene, LoadSceneMode mode)
+        {
+            EnsureAudioListener();
+            m_NextSweepTime = Time.unscaledTime + 0.1f;
+        }
 
         void Update()
         {
             if (Time.unscaledTime >= m_NextSweepTime)
             {
-                m_NextSweepTime = Time.unscaledTime + 2.5f;
+                m_NextSweepTime = Time.unscaledTime + 2.0f;
+                EnsureAudioListener();
                 HookAllButtons();
+            }
+        }
+
+        public static void EnsureAudioListener()
+        {
+            var existing = FindFirstObjectByType<AudioListener>();
+            if (existing != null)
+            {
+                if (!existing.enabled)
+                    existing.enabled = true;
+                return;
+            }
+            var head = CoreServices.Instance != null ? CoreServices.Instance.Head : null;
+            var host = head != null ? head.gameObject : (Camera.main != null ? Camera.main.gameObject : null);
+            if (host != null)
+            {
+                host.AddComponent<AudioListener>();
+                Debug.Log($"[UiSoundBank] Added missing AudioListener to {host.name}");
             }
         }
 
@@ -132,7 +187,7 @@ namespace CardboardXR.Demos.FlatViewer
             var clip = s_Instance.m_ClickClip != null ? s_Instance.m_ClickClip : s_Instance.m_SelectClip;
             if (clip == null)
                 return;
-            if (Time.unscaledTime - s_Instance.m_LastClickTime < 0.04f)
+            if (Time.unscaledTime - s_Instance.m_LastClickTime < 0.05f)
                 return;
             s_Instance.m_LastClickTime = Time.unscaledTime;
             s_Instance.m_Source.PlayOneShot(clip, 1.0f);
@@ -150,7 +205,7 @@ namespace CardboardXR.Demos.FlatViewer
             s_Instance.m_Source.PlayOneShot(clip, volume);
         }
 
-        sealed class GlobalUiSoundHook : MonoBehaviour, IPointerEnterHandler, IPointerClickHandler
+        sealed class GlobalUiSoundHook : MonoBehaviour, IPointerEnterHandler
         {
             Button m_Button;
 
@@ -169,7 +224,6 @@ namespace CardboardXR.Demos.FlatViewer
 
             void OnButtonClicked() => PlayClick();
             public void OnPointerEnter(PointerEventData eventData) => PlayHover();
-            public void OnPointerClick(PointerEventData eventData) => PlayClick();
         }
     }
 }

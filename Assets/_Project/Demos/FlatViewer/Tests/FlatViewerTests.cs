@@ -162,8 +162,8 @@ namespace CardboardXR.Demos.FlatViewer.Tests
         {
             Assert.AreEqual(60, ThermalGovernor.RecommendedTargetFps(0));
             Assert.AreEqual(60, ThermalGovernor.RecommendedTargetFps(1));
-            Assert.AreEqual(45, ThermalGovernor.RecommendedTargetFps(2));
-            Assert.AreEqual(30, ThermalGovernor.RecommendedTargetFps(3));
+            Assert.AreEqual(60, ThermalGovernor.RecommendedTargetFps(2));
+            Assert.AreEqual(60, ThermalGovernor.RecommendedTargetFps(3));
             Assert.AreEqual(1.0f, ThermalGovernor.RecommendedParticleRate(0), 0.001f);
             Assert.AreEqual(0.0f, ThermalGovernor.RecommendedParticleRate(3), 0.001f);
             Assert.AreEqual(0, ThermalGovernor.RecommendedMipmapLimit(2));
@@ -189,6 +189,27 @@ namespace CardboardXR.Demos.FlatViewer.Tests
             Assert.AreEqual(1.0f, GlobalEnvironment.ComputeSurfaceBrightness(0f, 1f), 0.001f);
             Assert.AreEqual(0.08f, GlobalEnvironment.ComputeSurfaceBrightness(1f, 1f), 0.001f);
             Assert.AreEqual(0.35f, GlobalEnvironment.ComputeSurfaceBrightness(0f, 0.1f), 0.001f);
+        }
+
+
+        [Test]
+        public void GlobalEnvironment_VideoSourceValidation_AcceptsLocalAndHttp()
+        {
+            Assert.IsTrue(GlobalEnvironment.IsSupportedVideoSource("/var/mobile/env_ocean.mp4"));
+            Assert.IsTrue(GlobalEnvironment.IsSupportedVideoSource("/var/mobile/forest.MOV"));
+            Assert.IsTrue(GlobalEnvironment.IsSupportedVideoSource("https://example.com/loop.mp4"));
+            Assert.IsTrue(GlobalEnvironment.IsSupportedVideoSource("http://example.com/live.m3u8"));
+            Assert.IsFalse(GlobalEnvironment.IsSupportedVideoSource(""));
+            Assert.IsFalse(GlobalEnvironment.IsSupportedVideoSource("/var/mobile/image.jpg"));
+            Assert.IsFalse(GlobalEnvironment.IsSupportedVideoSource("ftp://example.com/loop.mp4"));
+        }
+
+        [Test]
+        public void GlobalEnvironment_DeriveVideoLabel_StripsPathExtensionAndQuery()
+        {
+            Assert.AreEqual("ocean_loop", GlobalEnvironment.DeriveVideoLabel("/var/mobile/Environments/ocean_loop.mp4"));
+            Assert.AreEqual("rain_forest", GlobalEnvironment.DeriveVideoLabel("https://cdn.example.com/rain_forest.mp4?token=123"));
+            Assert.AreEqual("Custom Video", GlobalEnvironment.DeriveVideoLabel(""));
         }
 
         [Test]
