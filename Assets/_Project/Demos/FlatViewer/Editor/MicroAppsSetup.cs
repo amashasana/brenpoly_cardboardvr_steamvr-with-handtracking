@@ -93,18 +93,18 @@ namespace ProjectBootstrap
 
     class SkyEdgeSetup : DemoSetup
     {
-        public override string Name => "Sky Edge";
+        public override string Name => "SkyEdge";
         public override int Order => 30;
 
         public override void BuildScene(string folder)
         {
-            var go = new GameObject("Sky Edge Demo");
+            var go = new GameObject("SkyEdge Demo");
             go.AddComponent<SkyEdgeDemo>();
         }
 
         public override DemoCatalog.Entry Entry => new()
         {
-            Id = "sky_edge",
+            Id = "sky-edge",
             Title = "Sky Edge",
             Description = "Walk out onto a narrow skyscraper plank 85 meters above a glowing city canyon.",
             Tagline = "High-altitude ledge walk demo",
