@@ -23,6 +23,16 @@ namespace CardboardXR.Demos.FlatViewer
     /// viewer's head), resize up to 5.0x, gaze-driven move, optional stereo SBS/TB support, and
     /// 7 selectable environments backed by seamless 4096x2048 equirectangular panoramas.
     /// </summary>
+    public enum Flat3DMode
+    {
+        Auto = 0,
+        Mono2D = 1,
+        HalfSBS = 2,
+        FullSBS = 3,
+        HalfTB = 4,
+        FullTB = 5,
+    }
+
     public class FlatScreen : MonoBehaviour
     {
         public const int k_BackgroundCount = 7;
@@ -79,6 +89,10 @@ namespace CardboardXR.Demos.FlatViewer
         float m_Aspect = 16f / 9f;
         float m_Scale = 1.0f;
         float m_Distance = k_DefaultDistance;
+        Flat3DMode m_3DMode = Flat3DMode.Auto;
+        bool m_Swap3DEyes;
+        Texture m_CurrentTexture;
+        VideoFormat m_CurrentFormat;
         float m_Curvature = k_DefaultCurvature;
         float m_EnvironmentDim;
         float m_YawDeg;
@@ -279,30 +293,81 @@ namespace CardboardXR.Demos.FlatViewer
             PlaceScreen(core.Head.position);
         }
 
+        public Flat3DMode Mode3D => m_3DMode;
+        public bool Swap3DEyes => m_Swap3DEyes;
+
+        public static string Mode3DLabel(Flat3DMode mode) => mode switch
+        {
+            Flat3DMode.Mono2D => "2D",
+            Flat3DMode.HalfSBS => "3D HSBS",
+            Flat3DMode.FullSBS => "3D FSBS",
+            Flat3DMode.HalfTB => "3D HTB",
+            Flat3DMode.FullTB => "3D FTB",
+            _ => "3D Auto",
+        };
+
+        public Flat3DMode Cycle3DMode()
+        {
+            m_3DMode = (Flat3DMode)(((int)m_3DMode + 1) % 6);
+            if (m_CurrentTexture != null)
+                Show(m_CurrentTexture, m_CurrentFormat);
+            return m_3DMode;
+        }
+
+        public bool ToggleSwap3DEyes()
+        {
+            m_Swap3DEyes = !m_Swap3DEyes;
+            if (m_CurrentTexture != null)
+                Show(m_CurrentTexture, m_CurrentFormat);
+            return m_Swap3DEyes;
+        }
+
         public void Show(Texture texture, VideoFormat format)
         {
+            m_CurrentTexture = texture;
+            m_CurrentFormat = format;
             bool visible = texture != null;
             m_ScreenRoot.SetActive(visible);
             m_ClickBackdrop.SetActive(visible);
+
+            StereoLayout effectiveLayout = m_3DMode switch
+            {
+                Flat3DMode.Mono2D => StereoLayout.Mono,
+                Flat3DMode.HalfSBS => StereoLayout.SideBySide,
+                Flat3DMode.FullSBS => StereoLayout.SideBySide,
+                Flat3DMode.HalfTB => StereoLayout.TopBottom,
+                Flat3DMode.FullTB => StereoLayout.TopBottom,
+                _ => format.Layout,
+            };
+            bool isStereo = effectiveLayout != StereoLayout.Mono;
+            bool halfPacked = m_3DMode == Flat3DMode.HalfSBS || m_3DMode == Flat3DMode.HalfTB;
+
             if (visible && texture.height > 0)
             {
                 float rawAspect = (float)texture.width / texture.height;
-                if (format.Layout == StereoLayout.SideBySide)
-                    rawAspect *= 0.5f;
-                else if (format.Layout == StereoLayout.TopBottom)
-                    rawAspect *= 2.0f;
+                // Half-SBS and Half-TB pack both eyes inside a standard 16:9 frame;
+                // only Full-SBS / Full-TB need aspect adjustment.
+                if (!halfPacked)
+                {
+                    if (effectiveLayout == StereoLayout.SideBySide)
+                        rawAspect *= 0.5f;
+                    else if (effectiveLayout == StereoLayout.TopBottom)
+                        rawAspect *= 2.0f;
+                }
                 m_Aspect = ClampAspect(rawAspect);
             }
 
+            var effectiveFmt = new VideoFormat(format.Projection, effectiveLayout);
             for (int eye = 0; eye < 2; eye++)
             {
-                bool showEye = visible && (eye == 0 || format.IsStereo);
+                bool showEye = visible && (eye == 0 || isStereo);
                 m_Eyes[eye].SetActive(showEye);
                 if (!showEye)
                     continue;
-                m_Eyes[eye].layer = !format.IsStereo ? 0
+                m_Eyes[eye].layer = !isStereo ? 0
                     : (eye == 0 ? StereoRig.LeftEyeOnlyLayer : StereoRig.RightEyeOnlyLayer);
-                var rect = format.EyeRect(eye);
+                int srcEye = (isStereo && m_Swap3DEyes) ? (1 - eye) : eye;
+                var rect = effectiveFmt.EyeRect(srcEye);
                 SetMaterialTexture(m_EyeMaterials[eye], texture);
                 m_EyeMaterials[eye].mainTextureScale = rect.size;
                 m_EyeMaterials[eye].mainTextureOffset = rect.position;

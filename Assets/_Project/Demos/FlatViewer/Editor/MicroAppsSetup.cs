@@ -90,4 +90,27 @@ namespace ProjectBootstrap
             Requirements = new DemoRequirements { SixDof = Need.Off, Passthrough = Need.Off, Hands = Need.Off },
         };
     }
+
+    class SkyEdgeSetup : DemoSetup
+    {
+        public override string Name => "Sky Edge";
+        public override int Order => 30;
+
+        public override void BuildScene(string folder)
+        {
+            var go = new GameObject("Sky Edge Demo");
+            go.AddComponent<SkyEdgeDemo>();
+        }
+
+        public override DemoCatalog.Entry Entry => new()
+        {
+            Id = "sky_edge",
+            Title = "Sky Edge",
+            Description = "Walk out onto a narrow skyscraper plank 85 meters above a glowing city canyon.",
+            Tagline = "High-altitude ledge walk demo",
+            Icon = "terrain",
+            Tint = new Color(0.24f, 0.34f, 0.58f),
+            Requirements = new DemoRequirements { SixDof = Need.On, Passthrough = Need.Off, Hands = Need.Off },
+        };
+    }
 }
