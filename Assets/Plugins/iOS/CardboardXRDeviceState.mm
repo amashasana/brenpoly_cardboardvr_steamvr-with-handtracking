@@ -87,3 +87,37 @@ extern "C" float CardboardXR_GpuWorkingSetMB()
         return -1.0f;
     return (float)((double)gMetalDevice.recommendedMaxWorkingSetSize / (1024.0 * 1024.0));
 }
+
+// UIDevice battery level in percent [0..100], or -1.0f when unavailable.
+extern "C" float CardboardXR_BatteryLevelPercent()
+{
+    UIDevice* dev = [UIDevice currentDevice];
+    if (!dev.batteryMonitoringEnabled)
+        dev.batteryMonitoringEnabled = YES;
+    const float lvl = dev.batteryLevel;
+    if (lvl < 0.0f)
+        return -1.0f;
+    return lvl * 100.0f;
+}
+
+// UIDeviceBatteryState: 0 unknown, 1 unplugged, 2 charging, 3 full.
+extern "C" int CardboardXR_BatteryState()
+{
+    UIDevice* dev = [UIDevice currentDevice];
+    if (!dev.batteryMonitoringEnabled)
+        dev.batteryMonitoringEnabled = YES;
+    return (int)dev.batteryState;
+}
+
+// Apple's public iOS SDK does not expose raw silicon die temperature in Celsius.
+// Maps NSProcessInfoThermalState to a conservative approximate temperature tier for UI display.
+extern "C" float CardboardXR_EstimatedTempCelsius()
+{
+    switch ([NSProcessInfo processInfo].thermalState)
+    {
+        case NSProcessInfoThermalStateFair:     return 38.0f;
+        case NSProcessInfoThermalStateSerious:  return 44.0f;
+        case NSProcessInfoThermalStateCritical: return 50.0f;
+        default:                                return 32.0f;
+    }
+}

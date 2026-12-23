@@ -163,9 +163,11 @@ extern "C" void CardboardXR_EarbudRemoteStop()
         [MPNowPlayingInfoCenter defaultCenter].nowPlayingInfo = nil;
 
         NSError* err = nil;
-        [[AVAudioSession sharedInstance] setActive:NO
-                                       withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation
-                                             error:&err];
+        if (![[AVAudioSession sharedInstance] setActive:NO
+                                            withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation
+                                                  error:&err] && err != nil) {
+            NSLog(@"[Earbud] setActive(NO) failed: %@", err.localizedDescription);
+        }
     });
 }
 
