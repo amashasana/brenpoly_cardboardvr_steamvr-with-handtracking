@@ -15,7 +15,7 @@ namespace CardboardXR.Hands
 
     /// <summary>
     /// Switches hand-tracking input between 1x Wide + LiDAR depth and 0.5x Ultra Wide
-    /// (AVCaptureMultiCamSession, no LiDAR) while keeping ARKit 1x world tracking intact for 6DoF head pose.
+    /// (dedicated AVCaptureSession, no LiDAR) by pausing ARSession while 0.5x is active and restoring it on exit.
     /// </summary>
     public sealed class HandCameraModeSelector : MonoBehaviour
     {

@@ -108,42 +108,42 @@ namespace CardboardXR.Demos.PcVr
             WorldUi.PlaceInFront(m_Panel, m_Core.Head, M3Theme.k_PanelDistance, -10f);
 
             M3.Text("SettingsTitle", m_Panel, "Settings",
-                M3Theme.Type.TitleMedium, new Vector2(-24f, 126f), new Vector2(372f, 30f), M3Theme.OnSurface);
+                M3Theme.Type.TitleMedium, new Vector2(-24f, 158f), new Vector2(372f, 30f), M3Theme.OnSurface);
             M3.IconButton("ClosePanel", m_Panel, "close", M3Button.Variant.Text,
-                new Vector2(198f, 126f), () => { if (m_Panel != null) m_Panel.gameObject.SetActive(false); });
+                new Vector2(198f, 158f), () => { if (m_Panel != null) m_Panel.gameObject.SetActive(false); });
 
             m_TelemetryText = M3.Text("Telemetry", m_Panel, "Temp: Nominal  •  CPU: --  •  GPU: --",
-                M3Theme.Type.BodyMedium, new Vector2(0f, 84f), new Vector2(428f, 30f), M3Theme.OnSurfaceVariant);
+                M3Theme.Type.BodyMedium, new Vector2(0f, 114f), new Vector2(428f, 30f), M3Theme.OnSurfaceVariant);
 
             m_CameraButton = M3.Button("CameraMode", m_Panel, FormatCameraLabel(), M3Button.Variant.Tonal,
-                new Vector2(-138f, 20f), ToggleCamera, width: 128f);
+                new Vector2(-138f, 52f), ToggleCamera, width: 128f);
 
             m_RefreshButton = M3.Button("RefreshRate", m_Panel, FormatRefreshLabel(), M3Button.Variant.Tonal,
-                new Vector2(0f, 20f), CycleRefreshRate, width: 128f);
+                new Vector2(0f, 52f), CycleRefreshRate, width: 128f);
 
             m_ResolutionButton = M3.Button("Resolution", m_Panel, FormatResolutionLabel(), M3Button.Variant.Tonal,
-                new Vector2(138f, 20f), CycleResolution, width: 128f);
+                new Vector2(138f, 52f), CycleResolution, width: 128f);
 
             m_PerfButton = M3.Button("PerfMode", m_Panel, FormatHandRateLabel(), M3Button.Variant.Outlined,
-                new Vector2(-138f, -48f), CycleHandRate, width: 128f);
+                new Vector2(-138f, -16f), CycleHandRate, width: 128f);
 
             m_LayoutButton = M3.Button("ViewerLayout", m_Panel, FormatLayoutLabel(), M3Button.Variant.Outlined,
-                new Vector2(0f, -48f), CycleLayout, width: 128f);
+                new Vector2(0f, -16f), CycleLayout, width: 128f);
 
             m_IpdButton = M3.Button("IpdStep", m_Panel, FormatIpdLabel(), M3Button.Variant.Outlined,
-                new Vector2(138f, -48f), CycleIpd, width: 128f);
+                new Vector2(138f, -16f), CycleIpd, width: 128f);
 
             m_ViewButton = M3.Button("ViewScale", m_Panel, FormatViewLabel(), M3Button.Variant.Outlined,
-                new Vector2(-138f, -116f), CycleViewScale, width: 128f);
+                new Vector2(-138f, -84f), CycleViewScale, width: 128f);
 
             M3.Button("CopyPcJson", m_Panel, "Copy PC JSON", M3Button.Variant.Outlined,
-                new Vector2(0f, -116f), CopyPcConfig, width: 128f);
+                new Vector2(0f, -84f), CopyPcConfig, width: 128f);
 
             M3.Button("ResetDefaults", m_Panel, "Reset", M3Button.Variant.Outlined,
-                new Vector2(138f, -116f), ResetAll, width: 128f);
+                new Vector2(138f, -84f), ResetAll, width: 128f);
 
             m_SharpenButton = M3.Button("SharpenMode", m_Panel, FormatSharpenLabel(), M3Button.Variant.Tonal,
-                new Vector2(0f, -176f), CycleSharpen, width: 200f);
+                new Vector2(0f, -152f), CycleSharpen, width: 200f);
         }
 
         void ToggleCamera()
@@ -278,6 +278,9 @@ namespace CardboardXR.Demos.PcVr
             Application.targetFrameRate = SettingsStore.Current.targetRefreshHz;
             if (m_Core != null && m_Core.HandTracker != null)
                 m_Core.HandTracker.SetTrackHz(SettingsStore.Current.handTrackHz);
+            var enhancer = FindAnyObjectByType<VideoEnhancerController>();
+            if (enhancer != null)
+                enhancer.ApplyPreset(VideoEnhancePreset.X1);
             RefreshTelemetryAndLabels();
         }
 

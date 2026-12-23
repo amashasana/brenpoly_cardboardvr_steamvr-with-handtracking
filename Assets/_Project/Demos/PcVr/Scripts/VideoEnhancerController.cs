@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using CardboardXR.UI;
 using TMPro;
@@ -16,9 +17,9 @@ namespace CardboardXR.Demos.PcVr
     }
 
     /// <summary>
-    /// Applies CardboardXR/VideoUpscaleSharpen (Off / 1x / 2x / 3x) to active VideoPlayer targets,
-    /// tunes 4K H.264/HEVC playback flags, shows live resolution/fps or decode errors on a floating
-    /// 360-viewer bar, and bridges iOS Bluetooth earbud AVRCP taps (e.g. Soundcore R50i NC).
+    /// Applies CardboardXR/VideoUpscaleSharpen (Off / 1x / 2x / 3x) safely to compatible VideoPlayer
+    /// renderers, restores original materials when turned Off, displays live resolution/fps or decode
+    /// errors on a floating 360-viewer bar, and bridges iOS Bluetooth earbud AVRCP taps.
     /// </summary>
     public sealed class VideoEnhancerController : MonoBehaviour
     {
@@ -34,6 +35,7 @@ namespace CardboardXR.Demos.PcVr
 
         Shader m_Shader;
         Material m_SharedMaterial;
+        readonly Dictionary<Renderer, Material> m_OriginalMaterials = new();
         RectTransform m_ViewerPanel;
         TMP_Text m_StatusText;
         M3Button m_SharpenButton;
@@ -57,7 +59,7 @@ namespace CardboardXR.Demos.PcVr
 
         void Awake()
         {
-            m_Shader = Shader.Find(k_ShaderName);
+            m_Shader = Shader.Find(k_ShaderName) ?? Resources.Load<Shader>("VideoUpscaleSharpen");
             if (m_Shader != null)
             {
                 m_SharedMaterial = new Material(m_Shader)
@@ -72,6 +74,7 @@ namespace CardboardXR.Demos.PcVr
         void OnDestroy()
         {
             UnhookPlayerError();
+            RestoreAllMaterials();
             CardboardXR_EarbudRemoteStop();
             if (m_ViewerPanel != null)
             {
@@ -114,7 +117,10 @@ namespace CardboardXR.Demos.PcVr
         void UnhookPlayerError()
         {
             if (m_LastVideoPlayer != null)
+            {
                 m_LastVideoPlayer.errorReceived -= OnVideoError;
+                m_LastVideoPlayer = null;
+            }
         }
 
         void OnVideoError(VideoPlayer source, string message)
@@ -126,15 +132,10 @@ namespace CardboardXR.Demos.PcVr
 
         void HandleEarbudClick(int click)
         {
-            // 1 = single tap (play/pause), 2 = next track (cycle sharpen up), 3 = prev track (cycle sharpen down)
             if (click == 1 && m_LastVideoPlayer != null)
-            {
                 TogglePlayPause();
-            }
             else if (click == 2)
-            {
                 CyclePreset();
-            }
             else if (click == 3)
             {
                 var prev = m_Preset == VideoEnhancePreset.Off ? VideoEnhancePreset.X3 : (VideoEnhancePreset)((int)m_Preset - 1);
@@ -149,7 +150,10 @@ namespace CardboardXR.Demos.PcVr
             if (m_LastVideoPlayer.isPlaying)
                 m_LastVideoPlayer.Pause();
             else
+            {
+                m_LastVideoError = string.Empty;
                 m_LastVideoPlayer.Play();
+            }
             if (m_PlayPauseButton != null)
                 m_PlayPauseButton.Text = m_LastVideoPlayer.isPlaying ? "Pause" : "Play";
         }
@@ -170,6 +174,9 @@ namespace CardboardXR.Demos.PcVr
         public void ApplyPreset(VideoEnhancePreset preset)
         {
             m_Preset = preset;
+            if (m_Preset == VideoEnhancePreset.Off)
+                RestoreAllMaterials();
+
             if (m_SharedMaterial != null)
             {
                 float sharpness = 0f;
@@ -213,12 +220,32 @@ namespace CardboardXR.Demos.PcVr
             player.skipOnDrop = true;
             player.waitForFirstFrame = true;
 
-            if (player.targetTexture != null)
+            if (player.targetTexture != null && player.targetTexture.filterMode != FilterMode.Bilinear)
             {
                 player.targetTexture.filterMode = FilterMode.Bilinear;
                 player.targetTexture.anisoLevel = 4;
-                player.targetTexture.useMipMap = false;
             }
+        }
+
+        static bool IsSafeToReplaceMaterial(Renderer renderer)
+        {
+            if (renderer == null || renderer.sharedMaterial == null || renderer.sharedMaterial.shader == null)
+                return false;
+            string sName = renderer.sharedMaterial.shader.name;
+            return sName == k_ShaderName ||
+                   sName == "Unlit/Texture" ||
+                   sName == "Universal Render Pipeline/Unlit" ||
+                   sName == "Standard";
+        }
+
+        void RestoreAllMaterials()
+        {
+            foreach (var kv in m_OriginalMaterials)
+            {
+                if (kv.Key != null && kv.Value != null)
+                    kv.Key.sharedMaterial = kv.Value;
+            }
+            m_OriginalMaterials.Clear();
         }
 
         void TuneActiveVideoPlayers()
@@ -232,8 +259,10 @@ namespace CardboardXR.Demos.PcVr
                 ConfigureFor4K(player);
                 if (activePlayer == null)
                     activePlayer = player;
+                if (player.isPlaying && !string.IsNullOrEmpty(m_LastVideoError))
+                    m_LastVideoError = string.Empty;
 
-                if (m_SharedMaterial == null)
+                if (m_SharedMaterial == null || m_Preset == VideoEnhancePreset.Off)
                     continue;
 
                 if (player.texture != null && m_SharedMaterial.mainTexture != player.texture)
@@ -241,11 +270,15 @@ namespace CardboardXR.Demos.PcVr
                 else if (player.targetTexture != null && m_SharedMaterial.mainTexture != player.targetTexture)
                     m_SharedMaterial.mainTexture = player.targetTexture;
 
-                if (player.targetMaterialRenderer != null &&
+                var renderer = player.targetMaterialRenderer;
+                if (renderer != null &&
                     (player.renderMode == VideoRenderMode.MaterialOverride || player.renderMode == VideoRenderMode.RenderTexture) &&
-                    player.targetMaterialRenderer.sharedMaterial != m_SharedMaterial)
+                    renderer.sharedMaterial != m_SharedMaterial &&
+                    IsSafeToReplaceMaterial(renderer))
                 {
-                    player.targetMaterialRenderer.sharedMaterial = m_SharedMaterial;
+                    if (!m_OriginalMaterials.ContainsKey(renderer))
+                        m_OriginalMaterials[renderer] = renderer.sharedMaterial;
+                    renderer.sharedMaterial = m_SharedMaterial;
                 }
             }
 
@@ -265,13 +298,9 @@ namespace CardboardXR.Demos.PcVr
             }
             m_StatusText.color = M3Theme.OnSurfaceVariant;
             if (m_LastVideoPlayer != null && m_LastVideoPlayer.isPrepared && m_LastVideoPlayer.width > 0)
-            {
                 m_StatusText.text = $"{m_LastVideoPlayer.width}x{m_LastVideoPlayer.height} @ {m_LastVideoPlayer.frameRate:F0} fps";
-            }
             else
-            {
                 m_StatusText.text = "Ready (H.264 / HEVC up to 4K60)";
-            }
         }
 
         void UpdateViewerOverlay(bool show)

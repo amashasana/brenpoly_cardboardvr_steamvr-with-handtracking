@@ -27,6 +27,7 @@ namespace CardboardXR.Hands
         public float viewScale = 1.0f;
         public float distortionK1 = 0.34f;
         public float distortionK2 = 0.55f;
+        public bool darkMode = true;
     }
 
     /// <summary>

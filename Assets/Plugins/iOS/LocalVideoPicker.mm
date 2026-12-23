@@ -101,11 +101,10 @@ static PcVrVideoPickerDelegate* g_pickerDelegate = nil;
             NSNumber* fileSizeNum = nil;
             [srcUrl getResourceValue:&fileSizeNum forKey:NSURLFileSizeKey error:nil];
             unsigned long long srcBytes = [fileSizeNum unsignedLongLongValue];
-            if (srcBytes > 0 && freeBytes > 0 && freeBytes < srcBytes + (256ULL * 1024ULL * 1024ULL)) {
-                NSLog(@"[Video] Low disk space for 4K copy: need %llu bytes, free %llu bytes", srcBytes, freeBytes);
-            }
             NSError* err = nil;
-            if ([fm copyItemAtURL:srcUrl toURL:[NSURL fileURLWithPath:target] error:&err]) {
+            if (srcBytes > 0 && freeBytes > 0 && freeBytes < srcBytes + (256ULL * 1024ULL * 1024ULL)) {
+                NSLog(@"[Video] Aborting 4K copy due to low disk space: need %llu bytes, free %llu bytes", srcBytes, freeBytes);
+            } else if ([fm copyItemAtURL:srcUrl toURL:[NSURL fileURLWithPath:target] error:&err]) {
                 copiedPath = target;
                 LogVideoMetadata(copiedPath);
             } else if (err != nil) {

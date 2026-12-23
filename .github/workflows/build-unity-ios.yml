@@ -53,7 +53,7 @@ jobs:
           PY
 
       - name: Export iOS Xcode project with Unity
-        uses: game-ci/unity-builder@v4
+        uses: game-ci/unity-builder@4423ee75828dff56037d1d1cfdac6b68e3a6ba00 # v4
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
@@ -82,7 +82,7 @@ jobs:
           tar -cf xcode-ios-export.tar Builds/iOS
 
       - name: Upload Xcode project artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: xcode-ios-export
           path: xcode-ios-export.tar
@@ -94,7 +94,7 @@ jobs:
     runs-on: macos-15
     steps:
       - name: Download exported Xcode project
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: xcode-ios-export
 
@@ -122,7 +122,7 @@ jobs:
           zip -qry CardboardXR-iOS-unsigned.ipa Payload
 
       - name: Upload CardboardXR iOS IPA
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: CardboardXR-iOS-ipa
           path: CardboardXR-iOS-unsigned.ipa

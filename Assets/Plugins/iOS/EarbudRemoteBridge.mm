@@ -7,6 +7,7 @@
 #import <MediaPlayer/MediaPlayer.h>
 #include <atomic>
 #include <cstdint>
+#include <cstring>
 #include <mutex>
 #include <vector>
 
@@ -14,12 +15,17 @@ namespace {
 std::mutex gEarbudMu;
 bool gStarted = false;
 AVAudioPlayer* gSilentPlayer = nil;
-std::atomic<int> gPendingClick{0}; // 1 = play/pause tap, 2 = next track, 3 = previous track
+id gToggleTarget = nil;
+id gPlayTarget = nil;
+id gPauseTarget = nil;
+id gNextTarget = nil;
+id gPrevTarget = nil;
+std::atomic<int> gPendingClick{0};
 
 NSData* MakeSilentWavData()
 {
     const uint32_t sampleRate = 8000;
-    const uint32_t numSamples = sampleRate; // 1 second silent mono 16-bit PCM
+    const uint32_t numSamples = sampleRate;
     const uint16_t numChannels = 1;
     const uint16_t bitsPerSample = 16;
     const uint32_t dataSize = numSamples * numChannels * (bitsPerSample / 8);
@@ -28,16 +34,16 @@ NSData* MakeSilentWavData()
     const uint16_t blockAlign = numChannels * (bitsPerSample / 8);
 
     std::vector<uint8_t> wav(44 + dataSize, 0);
-    auto writeStr = [&](size_t off, const char* s) { memcpy(wav.data() + off, s, 4); };
-    auto writeU32 = [&](size_t off, uint32_t v) { memcpy(wav.data() + off, &v, 4); };
-    auto writeU16 = [&](size_t off, uint16_t v) { memcpy(wav.data() + off, &v, 2); };
+    auto writeStr = [&](size_t off, const char* s) { std::memcpy(wav.data() + off, s, 4); };
+    auto writeU32 = [&](size_t off, uint32_t v) { std::memcpy(wav.data() + off, &v, 4); };
+    auto writeU16 = [&](size_t off, uint16_t v) { std::memcpy(wav.data() + off, &v, 2); };
 
     writeStr(0, "RIFF");
     writeU32(4, chunkSize);
     writeStr(8, "WAVE");
     writeStr(12, "fmt ");
     writeU32(16, 16);
-    writeU16(20, 1); // PCM
+    writeU16(20, 1);
     writeU16(22, numChannels);
     writeU32(24, sampleRate);
     writeU32(28, byteRate);
@@ -70,9 +76,13 @@ extern "C" void CardboardXR_EarbudRemoteStart()
     dispatch_async(dispatch_get_main_queue(), ^{
         AVAudioSession* session = [AVAudioSession sharedInstance];
         NSError* err = nil;
-        // Do NOT set MixWithOthers here; iOS only delivers earbud AVRCP clicks to the primary Now Playing app.
-        [session setCategory:AVAudioSessionCategoryPlayback error:&err];
-        [session setActive:YES error:&err];
+        if (![session setCategory:AVAudioSessionCategoryPlayback error:&err] && err != nil) {
+            NSLog(@"[Earbud] setCategory failed: %@", err.localizedDescription);
+        }
+        err = nil;
+        if (![session setActive:YES error:&err] && err != nil) {
+            NSLog(@"[Earbud] setActive(YES) failed: %@", err.localizedDescription);
+        }
 
         if (gSilentPlayer == nil) {
             NSError* playErr = nil;
@@ -82,6 +92,8 @@ extern "C" void CardboardXR_EarbudRemoteStart()
                 gSilentPlayer.volume = 0.0f;
                 [gSilentPlayer prepareToPlay];
                 [gSilentPlayer play];
+            } else if (playErr != nil) {
+                NSLog(@"[Earbud] AVAudioPlayer init failed: %@", playErr.localizedDescription);
             }
         }
 
@@ -89,35 +101,35 @@ extern "C" void CardboardXR_EarbudRemoteStart()
 
         MPRemoteCommandCenter* cc = [MPRemoteCommandCenter sharedCommandCenter];
         cc.togglePlayPauseCommand.enabled = YES;
-        [cc.togglePlayPauseCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent* event) {
+        gToggleTarget = [cc.togglePlayPauseCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent* event) {
             (void)event;
             gPendingClick.store(1, std::memory_order_release);
             return MPRemoteCommandHandlerStatusSuccess;
         }];
 
         cc.playCommand.enabled = YES;
-        [cc.playCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent* event) {
+        gPlayTarget = [cc.playCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent* event) {
             (void)event;
             gPendingClick.store(1, std::memory_order_release);
             return MPRemoteCommandHandlerStatusSuccess;
         }];
 
         cc.pauseCommand.enabled = YES;
-        [cc.pauseCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent* event) {
+        gPauseTarget = [cc.pauseCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent* event) {
             (void)event;
             gPendingClick.store(1, std::memory_order_release);
             return MPRemoteCommandHandlerStatusSuccess;
         }];
 
         cc.nextTrackCommand.enabled = YES;
-        [cc.nextTrackCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent* event) {
+        gNextTarget = [cc.nextTrackCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent* event) {
             (void)event;
             gPendingClick.store(2, std::memory_order_release);
             return MPRemoteCommandHandlerStatusSuccess;
         }];
 
         cc.previousTrackCommand.enabled = YES;
-        [cc.previousTrackCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent* event) {
+        gPrevTarget = [cc.previousTrackCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent* event) {
             (void)event;
             gPendingClick.store(3, std::memory_order_release);
             return MPRemoteCommandHandlerStatusSuccess;
@@ -130,6 +142,7 @@ extern "C" void CardboardXR_EarbudRemoteStop()
     std::lock_guard<std::mutex> lock(gEarbudMu);
     if (!gStarted) return;
     gStarted = false;
+    gPendingClick.store(0, std::memory_order_release);
 
     dispatch_async(dispatch_get_main_queue(), ^{
         if (gSilentPlayer != nil) {
@@ -137,12 +150,22 @@ extern "C" void CardboardXR_EarbudRemoteStop()
             gSilentPlayer = nil;
         }
         MPRemoteCommandCenter* cc = [MPRemoteCommandCenter sharedCommandCenter];
-        [cc.togglePlayPauseCommand removeTarget:nil];
-        [cc.playCommand removeTarget:nil];
-        [cc.pauseCommand removeTarget:nil];
-        [cc.nextTrackCommand removeTarget:nil];
-        [cc.previousTrackCommand removeTarget:nil];
+        if (gToggleTarget != nil) { [cc.togglePlayPauseCommand removeTarget:gToggleTarget]; gToggleTarget = nil; }
+        if (gPlayTarget != nil)   { [cc.playCommand removeTarget:gPlayTarget]; gPlayTarget = nil; }
+        if (gPauseTarget != nil)  { [cc.pauseCommand removeTarget:gPauseTarget]; gPauseTarget = nil; }
+        if (gNextTarget != nil)   { [cc.nextTrackCommand removeTarget:gNextTarget]; gNextTarget = nil; }
+        if (gPrevTarget != nil)   { [cc.previousTrackCommand removeTarget:gPrevTarget]; gPrevTarget = nil; }
+        cc.togglePlayPauseCommand.enabled = NO;
+        cc.playCommand.enabled = NO;
+        cc.pauseCommand.enabled = NO;
+        cc.nextTrackCommand.enabled = NO;
+        cc.previousTrackCommand.enabled = NO;
         [MPNowPlayingInfoCenter defaultCenter].nowPlayingInfo = nil;
+
+        NSError* err = nil;
+        [[AVAudioSession sharedInstance] setActive:NO
+                                       withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation
+                                             error:&err];
     });
 }
 
