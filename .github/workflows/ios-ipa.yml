@@ -42,10 +42,12 @@ jobs:
               "PcVrDemo.cs": Path("Assets/_Project/Demos/PcVr/Scripts/PcVrDemo.cs"),
               "PcVrProtocol.cs": Path("Assets/_Project/Demos/PcVr/Scripts/PcVrProtocol.cs"),
               "PcVrVideoReceiver.cs": Path("Assets/_Project/Demos/PcVr/Scripts/PcVrVideoReceiver.cs"),
+              "VideoEnhancerController.cs": Path("Assets/_Project/Demos/PcVr/Scripts/VideoEnhancerController.cs"),
               "UltraWideHandCamera.mm": Path("Assets/Plugins/iOS/UltraWideHandCamera.mm"),
               "CardboardXRDeviceState.mm": Path("Assets/Plugins/iOS/CardboardXRDeviceState.mm"),
               "PcVrVideoDecoder.mm": Path("Assets/Plugins/iOS/PcVrVideoDecoder.mm"),
               "LocalVideoPicker.mm": Path("Assets/Plugins/iOS/LocalVideoPicker.mm"),
+              "EarbudRemoteBridge.mm": Path("Assets/Plugins/iOS/EarbudRemoteBridge.mm"),
           }
           assets = Path("Assets")
           if assets.is_dir():

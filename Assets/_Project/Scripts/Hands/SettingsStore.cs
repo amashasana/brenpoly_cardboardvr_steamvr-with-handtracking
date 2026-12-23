@@ -20,14 +20,13 @@ namespace CardboardXR.Hands
         public int streamWidth = 1280;
         public int streamHeight = 640;
         public int streamBitrateMbps = 6;
-        public int handTrackHz = 60;
+        public int handTrackHz = -1;
         public int viewerLayout = (int)ViewerLayoutPreset.GoogleCardboardV2;
-        public float ipdMm = 64.0f;
+        public float ipdMm = 63.0f;
         public float verticalOffsetMm = 0.0f;
         public float viewScale = 1.0f;
         public float distortionK1 = 0.34f;
         public float distortionK2 = 0.55f;
-        public bool darkMode = true;
     }
 
     /// <summary>

@@ -6,18 +6,16 @@ using CardboardXR.Stereo;
 using CardboardXR.UI;
 using TMPro;
 using UnityEngine;
-using UnityEngine.UI;
 
 namespace CardboardXR.Demos.PcVr
 {
     // Streams fused 6DoF head tracking (400 Hz IMU + 30 Hz ARKit/ARCore) and optional 21-joint
     // hand tracking over UDP to a PC OpenVR driver or diagnostic monitor on port 9946.
-    // All configuration (IP, Hands, Video, Rate, UDP format, Head Smooth) is managed in the Prefs app.
+    // Starts with AI hand tracking off (DemoRequirements.Hands = Need.Off) for minimal heat.
     public class PcVrDemo : Demo
     {
         const string k_PrefIp = "PcVr_Ip";
         const string k_PrefPort = "PcVr_Port";
-        const string k_PrefHands = "PcVr_Hands";
         const string k_PrefFramed = "PcVr_Framed";
         const string k_PrefVideo = "PcVr_Video";
         const string k_PrefHandHz = "PcVr_HandHz";
@@ -25,8 +23,7 @@ namespace CardboardXR.Demos.PcVr
         const float k_HandGraceSeconds = 0.25f;
         const float k_UiUpdateInterval = 0.5f;
         const float k_ErrorLogCooldown = 5f;
-        const float k_DarkGlassOpacity = 0.72f;
-        const float k_LightGlassOpacity = 0.82f;
+        const float k_GlassOpacity = 0.72f;
 
         [SerializeField] string m_PcIp = PcVrProtocol.DefaultIp;
         [SerializeField] int m_UdpPort = PcVrProtocol.DefaultPort;
@@ -43,11 +40,16 @@ namespace CardboardXR.Demos.PcVr
         bool m_WasHandTracked;
 
         RectTransform m_Panel;
-        Image m_PanelImage;
         TMP_Text m_EndpointText;
         TMP_Text m_StatusText;
         M3Button m_StreamButton;
+        M3Button m_HandsButton;
+        M3Button m_FormatButton;
+        M3Button m_VideoButton;
+        M3Button m_HandRateButton;
+        M3Button m_SmoothButton;
         PcVrVideoReceiver m_VideoReceiver;
+        TouchScreenKeyboard m_Keyboard;
 
         bool m_Connected;
         bool m_Paused;
@@ -78,8 +80,6 @@ namespace CardboardXR.Demos.PcVr
         public override void OnDemoEnter(CoreServices core)
         {
             m_Core = core;
-            M3Theme.SetDarkMode(SettingsStore.Current.darkMode, persist: true);
-
             var savedIp = PlayerPrefs.GetString(k_PrefIp, m_PcIp);
             var savedPort = PlayerPrefs.GetInt(k_PrefPort, m_UdpPort);
             m_PcIp = LaunchOptions.GetString("pcIp", savedIp);
@@ -88,10 +88,6 @@ namespace CardboardXR.Demos.PcVr
             m_VideoEnabled = PlayerPrefs.GetInt(k_PrefVideo, 1) != 0;
             m_HandRateIndex = Mathf.Clamp(PlayerPrefs.GetInt(k_PrefHandHz, 0), 0, k_HandRates.Length - 1);
             m_StabilizeHead = PlayerPrefs.GetInt(k_PrefSmooth, 1) != 0;
-            bool wantHands = PlayerPrefs.GetInt(k_PrefHands, 0) != 0;
-            if (m_Core != null && m_Core.HandsEnabled != wantHands)
-                m_Core.ToggleHands();
-
             m_HeadStabilizer.Reset();
             m_PanelHiddenByUser = false;
             m_HasSmoothedHand = false;
@@ -99,11 +95,10 @@ namespace CardboardXR.Demos.PcVr
 
             // Keep display & video receiver paced at >= 60 Hz on iOS.
             m_SavedTargetFrameRate = Application.targetFrameRate;
-            int targetHz = Mathf.Max(60, SettingsStore.Current.targetRefreshHz);
-            if (Application.targetFrameRate < targetHz)
+            if (Application.targetFrameRate < 60)
             {
-                Application.targetFrameRate = targetHz;
-                DisplayRefreshRate.Request(targetHz);
+                Application.targetFrameRate = 60;
+                DisplayRefreshRate.Request(60);
             }
 
             // Disable room scanning, floor reticle, hand skeleton visuals, LiDAR depth, and XRI rig in 6DoF VR Headset mode.
@@ -131,7 +126,6 @@ namespace CardboardXR.Demos.PcVr
             if (m_VideoEnabled) m_VideoReceiver.Start(m_Core.Head, PcVrVideoReceiver.DefaultVideoPort, m_PcIp);
             BuildPanel();
             ApplyAccessibilityAndIpd();
-            M3Theme.ThemeChanged += ApplyThemeColors;
 
             m_WindowStart = Time.unscaledTime;
             Application.onBeforeRender += OnBeforeRender;
@@ -156,7 +150,6 @@ namespace CardboardXR.Demos.PcVr
 
         public override void OnDemoExit(CoreServices core)
         {
-            M3Theme.ThemeChanged -= ApplyThemeColors;
             Application.onBeforeRender -= OnBeforeRender;
             Application.onBeforeRender -= OnBeforeRenderVideoPoll;
             HandJointsView.SuppressAll = false;
@@ -193,6 +186,7 @@ namespace CardboardXR.Demos.PcVr
                 m_WasHandTracked = false;
             }
 
+            m_Keyboard = null;
             m_VideoReceiver?.Dispose();
             m_VideoReceiver = null;
             CloseUdp();
@@ -201,7 +195,6 @@ namespace CardboardXR.Demos.PcVr
                 Destroy(m_Panel.gameObject);
                 m_Panel = null;
             }
-            m_PanelImage = null;
             if (m_SavedTargetFrameRate >= 0)
             {
                 Application.targetFrameRate = m_SavedTargetFrameRate;
@@ -230,7 +223,6 @@ namespace CardboardXR.Demos.PcVr
 
         void OnDestroy()
         {
-            M3Theme.ThemeChanged -= ApplyThemeColors;
             Application.onBeforeRender -= OnBeforeRender;
             Application.onBeforeRender -= OnBeforeRenderVideoPoll;
             HandJointsView.SuppressAll = false;
@@ -266,6 +258,7 @@ namespace CardboardXR.Demos.PcVr
 
         void Update()
         {
+            PollKeyboard();
             // Video polling runs in OnBeforeRenderVideoPoll to shave up to 16.7 ms off display presentation.
             if (m_StatusText == null)
                 return;
@@ -280,11 +273,17 @@ namespace CardboardXR.Demos.PcVr
             m_WindowStart = now;
 
             var handStatus = GetHandStatusLabel();
-            m_StatusText.color = HighContrastUi ? (M3Theme.IsDarkMode ? Color.white : Color.black) : (!m_Connected ? M3Theme.Error : (m_Paused ? M3Theme.OnSurfaceVariant : M3Theme.OnSurface));
+            m_StatusText.color = !m_Connected ? M3Theme.Error : (m_Paused ? M3Theme.OnSurfaceVariant : M3Theme.OnSurface);
             var vfps = m_VideoReceiver != null ? m_VideoReceiver.VideoFps : 0;
             var vrun = m_VideoReceiver != null && m_VideoReceiver.IsRunning;
             m_StatusText.text = FormatStreamStatus(m_Connected, m_Paused, hz, m_DroppedThisWindow, handStatus, m_LastError, vfps, m_VideoEnabled, vrun);
+
             m_DroppedThisWindow = 0;
+            if (m_HandsButton != null && m_Core != null)
+            {
+                m_HandsButton.Text = m_Core.HandsEnabled ? "Hands: On" : "Hands: Off";
+                m_HandsButton.Selected = m_Core.HandsEnabled;
+            }
         }
 
         string GetHandStatusLabel() =>
@@ -315,6 +314,38 @@ namespace CardboardXR.Demos.PcVr
                 : $"Streaming {hz} Hz  •  Hands: {handStatus}{vid}";
         }
 
+        void PollKeyboard()
+        {
+            if (m_Keyboard == null)
+                return;
+            if (m_Keyboard.status == TouchScreenKeyboard.Status.Done)
+            {
+                var input = m_Keyboard.text;
+                m_Keyboard = null;
+                if (PcVrProtocol.TryParseHostPort(input, m_UdpPort, out var ip, out var port, out var error))
+                {
+                    m_PcIp = ip;
+                    m_UdpPort = port;
+                    ConnectUdp();
+                    if (m_VideoEnabled)
+                        m_VideoReceiver?.Start(m_Core.Head, PcVrVideoReceiver.DefaultVideoPort, m_PcIp);
+                    if (m_EndpointText != null)
+                        m_EndpointText.text = $"6DoF VR Headset  •  {m_PcIp}:{m_UdpPort}";
+                }
+                else
+                {
+                    m_LastError = error;
+                    m_Connected = false;
+                    Debug.LogWarning($"[PcVr] {error}");
+                }
+            }
+            else if (m_Keyboard.status == TouchScreenKeyboard.Status.Canceled ||
+                     m_Keyboard.status == TouchScreenKeyboard.Status.LostFocus)
+            {
+                m_Keyboard = null;
+            }
+        }
+
         void ConnectUdp()
         {
             CloseUdp();
@@ -333,6 +364,10 @@ namespace CardboardXR.Demos.PcVr
                 m_Udp.Connect(m_RemoteEndPoint);
                 m_Connected = true;
                 m_LastError = "";
+
+                PlayerPrefs.SetString(k_PrefIp, m_PcIp);
+                PlayerPrefs.SetInt(k_PrefPort, m_UdpPort);
+                PlayerPrefs.Save();
             }
             catch (Exception e)
             {
@@ -367,7 +402,7 @@ namespace CardboardXR.Demos.PcVr
             if (m_StatusText != null)
             {
                 m_StatusText.fontSize = Mathf.RoundToInt(14f * scale);
-                if (HighContrastUi) m_StatusText.color = M3Theme.IsDarkMode ? Color.white : Color.black;
+                if (HighContrastUi) m_StatusText.color = Color.white;
             }
             PlayerPrefs.SetFloat("cbxr_ipd_mm", UserIpdMillimeters);
         }
@@ -436,6 +471,7 @@ namespace CardboardXR.Demos.PcVr
             }
             else if (ShouldHoldHandGrace(m_WasHandTracked, m_Core.HandsEnabled, Time.unscaledTime - m_LastHandTrackedTime))
             {
+                // Hold last valid pose briefly to bridge thermal/edge-on frame skips
                 if (PcVrProtocol.TrySerializeHandPose(
                         true,
                         m_SmoothedIsRight,
@@ -482,48 +518,70 @@ namespace CardboardXR.Demos.PcVr
 
         void BuildPanel()
         {
-            var glass = GlassColor();
-            m_Panel = WorldUi.Panel("PcVr Panel", transform, new Vector2(468f, 224f), M3Theme.k_PanelDistance, glass);
-            m_PanelImage = m_Panel.GetComponent<Image>();
+            var glass = M3Theme.WithAlpha(M3Theme.SurfaceContainer, k_GlassOpacity);
+            m_Panel = WorldUi.Panel("PcVr Panel", transform, new Vector2(468f, 348f), M3Theme.k_PanelDistance, glass);
             WorldUi.PlaceInFront(m_Panel, m_Core.Head, M3Theme.k_PanelDistance, -10f);
 
             m_EndpointText = M3.Text("Endpoint", m_Panel, $"6DoF VR Headset  •  {m_PcIp}:{m_UdpPort}",
-                M3Theme.Type.TitleMedium, new Vector2(-24f, 68f), new Vector2(372f, 32f), M3Theme.OnSurface);
-            M3.IconButton("ClosePanel", m_Panel, "close", M3Button.Variant.Text, new Vector2(198f, 68f), HidePanel);
+                M3Theme.Type.TitleMedium, new Vector2(-24f, 110f), new Vector2(372f, 32f), M3Theme.OnSurface);
+            M3.IconButton("ClosePanel", m_Panel, "close", M3Button.Variant.Text, new Vector2(198f, 110f), HidePanel);
 
             m_StatusText = M3.Text("Status", m_Panel,
                 m_Connected ? $"Streaming...  •  Hands: {GetHandStatusLabel()}" : $"Disconnected: {m_LastError}",
-                M3Theme.Type.BodyMedium, new Vector2(0f, 24f), new Vector2(428f, 28f),
+                M3Theme.Type.BodyMedium, new Vector2(0f, 66f), new Vector2(428f, 28f),
                 m_Connected ? M3Theme.OnSurface : M3Theme.Error);
 
             M3.Button("Recenter", m_Panel, "Recenter", M3Button.Variant.Tonal,
-                new Vector2(-138f, -42f), () => m_Core.Fusion.Recenter(), width: 128f);
+                new Vector2(-138f, 4f), () => m_Core.Fusion.Recenter(), width: 128f);
 
             m_StreamButton = M3.Button("StreamToggle", m_Panel, "Pause", M3Button.Variant.Tonal,
-                new Vector2(0f, -42f), TogglePause, width: 128f);
+                new Vector2(0f, 4f), TogglePause, width: 128f);
+
+            m_HandsButton = M3.Button("HandsToggle", m_Panel,
+                m_Core.HandsEnabled ? "Hands: On" : "Hands: Off", M3Button.Variant.Tonal,
+                new Vector2(138f, 4f), ToggleHands, width: 128f);
+            m_HandsButton.Selected = m_Core.HandsEnabled;
+
+            M3.Button("EditIp", m_Panel, "Edit IP", M3Button.Variant.Outlined,
+                new Vector2(-138f, -64f), OpenIpKeyboard, width: 128f);
 
             M3.Button("Reconnect", m_Panel, "Reconnect", M3Button.Variant.Outlined,
-                new Vector2(138f, -42f), ReconnectAll, width: 128f);
+                new Vector2(0f, -64f), ConnectUdp, width: 128f);
+
+            m_FormatButton = M3.Button("PacketFormat", m_Panel,
+                m_UseFramedPacket ? "Sequenced UDP" : "Raw UDP", M3Button.Variant.Outlined,
+                new Vector2(138f, -64f), TogglePacketFormat, width: 128f);
+            m_FormatButton.Selected = m_UseFramedPacket;
+
+            m_VideoButton = M3.Button("VideoToggle", m_Panel,
+                m_VideoEnabled ? "Video: On" : "Video: Off", M3Button.Variant.Outlined,
+                new Vector2(-138f, -132f), ToggleVideo, width: 128f);
+            m_VideoButton.Selected = m_VideoEnabled;
+
+            m_HandRateButton = M3.Button("HandRate", m_Panel,
+                FormatHandRateLabel(k_HandRates[m_HandRateIndex]), M3Button.Variant.Outlined,
+                new Vector2(0f, -132f), CycleHandRate, width: 128f);
+
+            m_SmoothButton = M3.Button("HeadSmooth", m_Panel,
+                m_StabilizeHead ? "Smooth: On" : "Smooth: Off", M3Button.Variant.Outlined,
+                new Vector2(138f, -132f), ToggleSmooth, width: 128f);
+            m_SmoothButton.Selected = m_StabilizeHead;
         }
 
-        static Color GlassColor() => M3Theme.WithAlpha(M3Theme.SurfaceContainer,
-            M3Theme.IsDarkMode ? k_DarkGlassOpacity : k_LightGlassOpacity);
-
-        void ApplyThemeColors()
+        void OpenIpKeyboard()
         {
-            if (m_PanelImage != null)
-                m_PanelImage.color = GlassColor();
-            if (m_EndpointText != null)
-                m_EndpointText.color = M3Theme.OnSurface;
-            if (m_StatusText != null)
-                m_StatusText.color = HighContrastUi ? (M3Theme.IsDarkMode ? Color.white : Color.black) : (!m_Connected ? M3Theme.Error : (m_Paused ? M3Theme.OnSurfaceVariant : M3Theme.OnSurface));
-        }
-
-        void ReconnectAll()
-        {
-            ConnectUdp();
-            if (m_VideoEnabled)
-                m_VideoReceiver?.Start(m_Core.Head, PcVrVideoReceiver.DefaultVideoPort, m_PcIp);
+            if (!TouchScreenKeyboard.isSupported)
+            {
+                if (m_StatusText != null)
+                {
+                    m_StatusText.color = M3Theme.OnSurfaceVariant;
+                    m_StatusText.text = "Use Inspector or CARDBOARDXR_pcIp on desktop";
+                }
+                return;
+            }
+            m_Keyboard = TouchScreenKeyboard.Open($"{m_PcIp}:{m_UdpPort}", TouchScreenKeyboardType.NumbersAndPunctuation,
+                autocorrection: false, multiline: false, secure: false, alert: false,
+                textPlaceholder: "192.168.8.137:9946");
         }
 
         void TogglePause()
@@ -535,6 +593,47 @@ namespace CardboardXR.Demos.PcVr
                 m_StreamButton.Selected = m_Paused;
             }
             Debug.Log($"[PcVr] UDP stream {(m_Paused ? "paused" : "resumed")}");
+        }
+
+        void ToggleHands()
+        {
+            m_Core.ToggleHands();
+            if (m_Core.HandsEnabled)
+                ApplyHandRate();
+            if (m_HandsButton != null)
+            {
+                m_HandsButton.Text = m_Core.HandsEnabled ? "Hands: On" : "Hands: Off";
+                m_HandsButton.Selected = m_Core.HandsEnabled;
+            }
+        }
+
+        void ToggleVideo()
+        {
+            m_VideoEnabled = !m_VideoEnabled;
+            PlayerPrefs.SetInt(k_PrefVideo, m_VideoEnabled ? 1 : 0);
+            PlayerPrefs.Save();
+            if (m_VideoEnabled)
+                m_VideoReceiver?.Start(m_Core.Head, PcVrVideoReceiver.DefaultVideoPort, m_PcIp);
+            else
+                m_VideoReceiver?.Stop();
+            if (m_VideoButton != null)
+            {
+                m_VideoButton.Text = m_VideoEnabled ? "Video: On" : "Video: Off";
+                m_VideoButton.Selected = m_VideoEnabled;
+            }
+        }
+
+        void TogglePacketFormat()
+        {
+            m_UseFramedPacket = !m_UseFramedPacket;
+            PlayerPrefs.SetInt(k_PrefFramed, m_UseFramedPacket ? 1 : 0);
+            PlayerPrefs.Save();
+            if (m_FormatButton != null)
+            {
+                m_FormatButton.Text = m_UseFramedPacket ? "Sequenced UDP" : "Raw UDP";
+                m_FormatButton.Selected = m_UseFramedPacket;
+            }
+            Debug.Log($"[PcVr] Packet format: {(m_UseFramedPacket ? "Sequenced UDP" : "Raw UDP")}");
         }
 
         public static bool SmoothHandedness(float rawScore, ref bool hasHand, ref float rightChance, bool currentIsRight)
@@ -561,6 +660,19 @@ namespace CardboardXR.Demos.PcVr
             _ => $"Hands: {rateSetting} Hz"
         };
 
+        void ToggleSmooth()
+        {
+            m_StabilizeHead = !m_StabilizeHead;
+            m_HeadStabilizer.Reset();
+            PlayerPrefs.SetInt(k_PrefSmooth, m_StabilizeHead ? 1 : 0);
+            PlayerPrefs.Save();
+            if (m_SmoothButton != null)
+            {
+                m_SmoothButton.Text = m_StabilizeHead ? "Smooth: On" : "Smooth: Off";
+                m_SmoothButton.Selected = m_StabilizeHead;
+            }
+        }
+
         void HidePanel()
         {
             m_PanelHiddenByUser = true;
@@ -578,6 +690,16 @@ namespace CardboardXR.Demos.PcVr
                 m_Core.Gaze.enabled = needGaze;
             if (!needGaze && m_Core.Gaze.Reticle != null && m_Core.Gaze.Reticle.gameObject.activeSelf)
                 m_Core.Gaze.Reticle.gameObject.SetActive(false);
+        }
+
+        void CycleHandRate()
+        {
+            m_HandRateIndex = (m_HandRateIndex + 1) % k_HandRates.Length;
+            PlayerPrefs.SetInt(k_PrefHandHz, m_HandRateIndex);
+            PlayerPrefs.Save();
+            ApplyHandRate();
+            if (m_HandRateButton != null)
+                m_HandRateButton.Text = FormatHandRateLabel(k_HandRates[m_HandRateIndex]);
         }
 
         void ApplyHandRate()
