@@ -6,15 +6,15 @@ Shader "CardboardXR/VideoUpscaleSharpen"
         _Sharpness ("Sharpness", Range(0.0, 1.0)) = 0.65
         _EdgeBoost ("Edge Contrast Boost", Range(0.0, 0.5)) = 0.15
         _Denoise ("Mild Anti-Block Denoise", Range(0.0, 1.0)) = 0.10
-        _CullMode ("Cull Mode (0=Off, 1=Front, 2=Back)", Float) = 1
     }
 
     SubShader
     {
-        Tags { "Queue"="Geometry" "RenderType"="Opaque" "IgnoreProjector"="True" }
+        Tags { "Queue"="Overlay" "RenderType"="Opaque" "IgnoreProjector"="True" }
         LOD 100
-        Cull [_CullMode]
-        ZWrite On
+        Cull Off
+        ZWrite Off
+        ZTest Always
         Lighting Off
 
         Pass
@@ -86,7 +86,7 @@ Shader "CardboardXR/VideoUpscaleSharpen"
                 float3 maxCol = max(c, max(max(n, s), max(e, w)));
 
                 float3 highPass = baseCol - avg;
-                float strength = _Sharpness * (0.45 + 0.90 * smoothstep(0.01, 0.14, diffLuma));
+                float strength = _Sharpness * (0.65 + 1.15 * smoothstep(0.01, 0.14, diffLuma));
                 strength += _EdgeBoost * smoothstep(0.04, 0.20, diffLuma);
 
                 float3 sharpened = clamp(baseCol + highPass * strength, minCol, maxCol);

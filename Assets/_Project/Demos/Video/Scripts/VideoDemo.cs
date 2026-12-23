@@ -1,5 +1,7 @@
 using System.Collections;
 using System.Collections.Generic;
+using System.IO;
+using System.Runtime.InteropServices;
 using TMPro;
 using CardboardXR.UI;
 using UnityEngine;
@@ -38,7 +40,23 @@ namespace CardboardXR.Demos.Video
         CoreServices m_Core;
         VideoPlayer m_Player;
         RenderTexture m_Texture;
+        RenderTexture m_SharpTexture;
+        Material m_SharpenMat;
+        int m_SharpenLevel = 1; // 0=Off, 1=1x, 2=2x, 3=3x
+        M3Button m_SharpenButton;
         List<VideoEntry> m_Library = new();
+
+        static readonly int k_SharpnessId = Shader.PropertyToID("_Sharpness");
+        static readonly int k_EdgeBoostId = Shader.PropertyToID("_EdgeBoost");
+        static readonly int k_DenoiseId = Shader.PropertyToID("_Denoise");
+
+#if UNITY_IOS && !UNITY_EDITOR
+        [DllImport("__Internal")] static extern void CardboardXR_EarbudRemoteStart();
+        [DllImport("__Internal")] static extern int CardboardXR_EarbudRemotePopClick();
+#else
+        static void CardboardXR_EarbudRemoteStart() { }
+        static int CardboardXR_EarbudRemotePopClick() => 0;
+#endif
         int m_Current = -1;
         int m_Wanted = -1;
         Coroutine m_Download;
@@ -79,6 +97,8 @@ namespace CardboardXR.Demos.Video
             m_Sphere.Clicked += OnVideoClicked;
 
             m_Picker = GetComponent<LocalVideoPicker>() ?? gameObject.AddComponent<LocalVideoPicker>();
+            EnsureSharpenMaterial();
+            CardboardXR_EarbudRemoteStart();
             BuildPanel();
             Refresh();
             ShowLibrary();
@@ -102,12 +122,34 @@ namespace CardboardXR.Demos.Video
             }
         }
 
-        void OnDestroy() => ReleaseTexture();
+        void OnDestroy()
+        {
+            ReleaseTexture();
+            if (m_SharpenMat != null)
+            {
+                Destroy(m_SharpenMat);
+                m_SharpenMat = null;
+            }
+        }
 
         void Update()
         {
             if (m_Core == null)
                 return;
+
+            // Soundcore R50i NC / Bluetooth earbud AVRCP taps: 1=Play/Pause, 2=Cycle Sharpen, 3=Next Video
+            int earbudClick = CardboardXR_EarbudRemotePopClick();
+            if (earbudClick == 1 && m_Current >= 0 && m_Player.isPrepared)
+                TogglePlay();
+            else if (earbudClick == 2)
+                CycleSharpen();
+            else if (earbudClick == 3)
+                Next();
+
+            // Run lightweight GPU RCAS sharpening pass into m_SharpTexture when 1x/2x/3x is enabled
+            if (m_SharpenLevel > 0 && m_Texture != null && m_SharpTexture != null && m_SharpenMat != null && m_Player != null && m_Player.isPrepared)
+                Graphics.Blit(m_Texture, m_SharpTexture, m_SharpenMat);
+
             if (m_ShowingLibrary)
                 UpdateLibraryLabels();
             else if (m_ControlsShown)
@@ -170,10 +212,21 @@ namespace CardboardXR.Demos.Video
             if (m_Texture == null || m_Texture.width != width || m_Texture.height != height)
             {
                 ReleaseTexture();
-                m_Texture = new RenderTexture(width, height, 0) { name = "Video" };
+                m_Texture = new RenderTexture(width, height, 0)
+                {
+                    name = "Video",
+                    filterMode = FilterMode.Bilinear,
+                    anisoLevel = 4
+                };
+                m_SharpTexture = new RenderTexture(width, height, 0)
+                {
+                    name = "VideoSharp",
+                    filterMode = FilterMode.Bilinear,
+                    anisoLevel = 4
+                };
             }
             player.targetTexture = m_Texture;
-            m_Sphere.Show(m_Texture, entry.Format);
+            ApplySharpenOutput(entry.Format);
             player.Play();
             entry.Status = null;
             m_Dropped = 0;
@@ -232,20 +285,86 @@ namespace CardboardXR.Demos.Video
             var entry = m_Library[m_Current];
             entry.Format = entry.Format.Next();
             if (m_Player.isPrepared)
-                m_Sphere.Show(m_Texture, entry.Format);
+                ApplySharpenOutput(entry.Format);
             Debug.Log($"[Video] Format of {entry.Title} set to {entry.Format}");
         }
 
         void ReleaseTexture()
         {
-            if (m_Texture == null)
-                return;
             if (m_Player != null && m_Player.targetTexture == m_Texture)
                 m_Player.targetTexture = null;
-            m_Texture.Release();
-            Destroy(m_Texture);
-            m_Texture = null;
+            if (m_SharpTexture != null)
+            {
+                m_SharpTexture.Release();
+                Destroy(m_SharpTexture);
+                m_SharpTexture = null;
+            }
+            if (m_Texture != null)
+            {
+                m_Texture.Release();
+                Destroy(m_Texture);
+                m_Texture = null;
+            }
         }
+
+        void EnsureSharpenMaterial()
+        {
+            if (m_SharpenMat != null)
+                return;
+            var shader = Shader.Find("CardboardXR/VideoUpscaleSharpen") ?? Resources.Load<Shader>("VideoUpscaleSharpen");
+            if (shader != null)
+            {
+                m_SharpenMat = new Material(shader) { name = "VideoDemo_SharpenMat" };
+                UpdateSharpenUniforms();
+            }
+        }
+
+        void UpdateSharpenUniforms()
+        {
+            if (m_SharpenMat == null)
+                return;
+            float sharpness = m_SharpenLevel == 1 ? 0.50f : (m_SharpenLevel == 2 ? 0.80f : (m_SharpenLevel == 3 ? 1.00f : 0f));
+            float edgeBoost = m_SharpenLevel == 1 ? 0.10f : (m_SharpenLevel == 2 ? 0.24f : (m_SharpenLevel == 3 ? 0.45f : 0f));
+            float denoise   = m_SharpenLevel == 1 ? 0.08f : (m_SharpenLevel == 2 ? 0.14f : (m_SharpenLevel == 3 ? 0.20f : 0f));
+            m_SharpenMat.SetFloat(k_SharpnessId, sharpness);
+            m_SharpenMat.SetFloat(k_EdgeBoostId, edgeBoost);
+            m_SharpenMat.SetFloat(k_DenoiseId, denoise);
+        }
+
+        void ApplySharpenOutput(VideoFormat format)
+        {
+            EnsureSharpenMaterial();
+            UpdateSharpenUniforms();
+            if (m_SharpenLevel > 0 && m_Texture != null && m_SharpTexture != null && m_SharpenMat != null)
+            {
+                Graphics.Blit(m_Texture, m_SharpTexture, m_SharpenMat);
+                m_Sphere.Show(m_SharpTexture, format);
+            }
+            else if (m_Texture != null)
+            {
+                m_Sphere.Show(m_Texture, format);
+            }
+        }
+
+        void CycleSharpen()
+        {
+            m_SharpenLevel = (m_SharpenLevel + 1) % 4;
+            if (m_SharpenButton != null)
+            {
+                m_SharpenButton.Text = FormatSharpenLabel();
+                m_SharpenButton.Selected = m_SharpenLevel > 0;
+            }
+            if (m_Current >= 0 && m_Player != null && m_Player.isPrepared)
+                ApplySharpenOutput(m_Library[m_Current].Format);
+        }
+
+        string FormatSharpenLabel() => m_SharpenLevel switch
+        {
+            1 => "Sharpen: 1x",
+            2 => "Sharpen: 2x",
+            3 => "Sharpen: 3x",
+            _ => "Sharpen: Off"
+        };
 
         // Where the head is looking, in degrees above (+) or below (-) the horizon.
         float HeadPitch => Mathf.Asin(Mathf.Clamp(m_Core.Head.forward.y, -1f, 1f)) * Mathf.Rad2Deg;
@@ -302,7 +421,7 @@ namespace CardboardXR.Demos.Video
             {
                 var entry = m_Library[m_Current];
                 m_Title.text = entry.Title;
-                m_FormatLine.text = entry.Status ?? entry.Format.ToString();
+                m_FormatLine.text = entry.Status ?? (ready ? $"{entry.Format}  •  {m_Player.width}x{m_Player.height} @ {m_Player.frameRate:F0} fps" : entry.Format.ToString());
             }
             m_Play.Icon = ready && m_Player.isPlaying ? "pause" : "play_arrow";
             m_Time.text = ready ? $"{Clock(m_Player.time)} / {Clock(m_Player.length)}" : "";
@@ -335,7 +454,7 @@ namespace CardboardXR.Demos.Video
 
         // Both pages share one Material panel, k_PanelDistance away, sized to the page showing. Sizes in dp.
         static readonly Vector2 k_LibrarySize = new(600f, 536f);
-        static readonly Vector2 k_ControlsSize = new(600f, 352f);
+        static readonly Vector2 k_ControlsSize = new(600f, 412f);
 
         void BuildPanel()
         {
@@ -392,11 +511,14 @@ namespace CardboardXR.Demos.Video
                 () => Skip(k_SkipSeconds));
 
             const float width = 168f;
-            M3.Button("Library", m_ControlsPage, "Library", M3Button.Variant.Tonal, new Vector2(-176f, -128f), ShowLibrary, "video_library",
+            M3.Button("Library", m_ControlsPage, "Library", M3Button.Variant.Tonal, new Vector2(-176f, -112f), ShowLibrary, "video_library",
                 width);
-            M3.Button("Next video", m_ControlsPage, "Next", M3Button.Variant.Tonal, new Vector2(0f, -128f), Next, "skip_next", width);
-            M3.Button("Format", m_ControlsPage, "Format", M3Button.Variant.Tonal, new Vector2(176f, -128f), CycleFormat, "aspect_ratio",
+            M3.Button("Next video", m_ControlsPage, "Next", M3Button.Variant.Tonal, new Vector2(0f, -112f), Next, "skip_next", width);
+            M3.Button("Format", m_ControlsPage, "Format", M3Button.Variant.Tonal, new Vector2(176f, -112f), CycleFormat, "aspect_ratio",
                 width);
+            m_SharpenButton = M3.Button("Sharpen", m_ControlsPage, FormatSharpenLabel(), M3Button.Variant.Tonal,
+                new Vector2(0f, -168f), CycleSharpen, "auto_fix_high", 220f);
+            m_SharpenButton.Selected = m_SharpenLevel > 0;
         }
 
         void PickLocalVideo()
@@ -410,7 +532,11 @@ namespace CardboardXR.Demos.Video
                 if (string.IsNullOrEmpty(copiedPath))
                     return;
                 Refresh();
-                var idx = m_Library.FindIndex(e => string.Equals(e.Url, copiedPath, System.StringComparison.OrdinalIgnoreCase));
+                var pickedName = Path.GetFileName(copiedPath);
+                var idx = m_Library.FindIndex(e =>
+                    string.Equals(e.Url, copiedPath, System.StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(e.Url, "file://" + copiedPath, System.StringComparison.OrdinalIgnoreCase) ||
+                    (!string.IsNullOrEmpty(pickedName) && string.Equals(Path.GetFileName(e.Url ?? ""), pickedName, System.StringComparison.OrdinalIgnoreCase)));
                 UpdateLibraryLabels();
                 if (idx >= 0)
                     Play(idx);
