@@ -250,14 +250,18 @@ namespace CardboardXR.Demos.PcVr
 
         void TuneActiveVideoPlayers()
         {
-            var players = FindObjectsByType<VideoPlayer>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
+            var players = FindObjectsByType<VideoPlayer>(FindObjectsInactive.Include, FindObjectsSortMode.None);
             VideoPlayer activePlayer = null;
             foreach (var player in players)
             {
                 if (player == null)
                     continue;
                 ConfigureFor4K(player);
-                if (activePlayer == null)
+                if (player.isPlaying)
+                    activePlayer = player;
+                else if (player.gameObject.activeInHierarchy && (activePlayer == null || !activePlayer.isPlaying))
+                    activePlayer = player;
+                else if (activePlayer == null)
                     activePlayer = player;
                 if (player.isPlaying && !string.IsNullOrEmpty(m_LastVideoError))
                     m_LastVideoError = string.Empty;
@@ -283,7 +287,7 @@ namespace CardboardXR.Demos.PcVr
             }
 
             HookPlayerError(activePlayer);
-            UpdateViewerOverlay(activePlayer != null);
+            UpdateViewerOverlay(activePlayer != null && activePlayer.gameObject.activeInHierarchy);
         }
 
         void UpdateViewerStatusText()
@@ -300,7 +304,7 @@ namespace CardboardXR.Demos.PcVr
             if (m_LastVideoPlayer != null && m_LastVideoPlayer.isPrepared && m_LastVideoPlayer.width > 0)
                 m_StatusText.text = $"{m_LastVideoPlayer.width}x{m_LastVideoPlayer.height} @ {m_LastVideoPlayer.frameRate:F0} fps";
             else
-                m_StatusText.text = "Ready (H.264 / HEVC up to 4K60)";
+                m_StatusText.text = "";
         }
 
         void UpdateViewerOverlay(bool show)
@@ -316,7 +320,7 @@ namespace CardboardXR.Demos.PcVr
             {
                 var glass = M3Theme.WithAlpha(M3Theme.SurfaceContainer, 0.72f);
                 m_ViewerPanel = WorldUi.Panel("360VideoSharpenBar", transform, new Vector2(316f, 102f), M3Theme.k_PanelDistance, glass);
-                m_StatusText = M3.Text("VideoStatus", m_ViewerPanel, "Ready (H.264 / HEVC up to 4K60)",
+                m_StatusText = M3.Text("VideoStatus", m_ViewerPanel, "",
                     M3Theme.Type.BodyMedium, new Vector2(0f, 26f), new Vector2(288f, 24f), M3Theme.OnSurfaceVariant);
                 m_SharpenButton = M3.Button("SharpenToggle", m_ViewerPanel, FormatLabel(m_Preset), M3Button.Variant.Tonal,
                     new Vector2(-72f, -18f), () => CyclePreset(), width: 132f);
